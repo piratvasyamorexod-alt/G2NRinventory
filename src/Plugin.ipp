@@ -388,12 +388,12 @@ class InventoryPanel {
         Fill({box.Right() - 1, box.y + 1, 1, box.height - 2}, color);
     }
 
-    void DrawCloseButton(std::optional<POINT> point) {
-        const auto ink = point && close.Hit(point->x, point->y) ? Bright : Bronze;
-        const int size = std::clamp(close.height * 2 / 3, 8, 20);
+    void DrawCloseButton(Box area, std::optional<POINT> point) {
+        const auto ink = point && area.Hit(point->x, point->y) ? Bright : Bronze;
+        const int size = std::clamp(area.height * 2 / 3, 8, 20);
         const int stroke = size >= 11 ? 2 : 1;
-        const int x = close.x + (close.width - size) / 2;
-        const int y = close.y + (close.height - size) / 2;
+        const int x = area.x + (area.width - size) / 2;
+        const int y = area.y + (area.height - size) / 2;
         const int diagonal = size - stroke;
         for (int i = 0; i <= diagonal; ++i) {
             Fill({x + i, y + i, stroke, stroke}, ink);
@@ -960,7 +960,7 @@ public:
         panel.Blit();
         const int left = bounds.x + inset;
         Text(left, close.y, Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left, Bright);
-        DrawCloseButton(point);
+        DrawCloseButton(close, point);
         DrawTabs(tabs, category, counts, itemMenu || quantity || dragging ? std::nullopt : point);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
         const int first = firstRow * grid.columns, slots = grid.columns * grid.rows;

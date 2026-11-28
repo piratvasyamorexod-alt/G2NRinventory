@@ -284,6 +284,7 @@ class TradePanel {
     std::string BulkButtonLabel() const {
         auto label = BulkActionLabel();
         if (pair.CanTakeAll()) label += "  [R]";
+        if (ui.cyrillic) InventoryPanel::Normalize(label);
         return label;
     }
 
@@ -364,10 +365,12 @@ public:
             sides[i].firstRow = std::clamp(sides[i].firstRow, 0, grid.LastRow(static_cast<int>(sides[i].items.size())));
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
         }
-        close = {ui.bounds.Right() - pad - ui.Width("Esc") - 9, ui.bounds.y + pad, ui.Width("Esc") + 9, h};
+        const int closeWidth = h + 8;
+        close = {ui.bounds.Right() - pad - closeWidth, ui.bounds.y + pad, closeWidth, h};
         footer = {x, ui.bounds.Bottom() - 2 * h - pad, width - 2 * pad, 2 * h};
-        const int button = (std::min)(footer.width / 2, ui.Width(BulkButtonLabel()) + 21);
-        bulkButton = {footer.Right() - button, footer.y + 4, button, h + 8};
+        const int buttonWidth = (std::min)(footer.width / 2, ui.Width(BulkButtonLabel()) + 21);
+        bulkButton = pair.CanTakeAll() ? Box{x, close.y - 4, buttonWidth, h + 4}
+                                      : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
         const int cardWidth = (std::min)(width - 2 * pad, (std::max)(300, 13 * h));
         const int cardHeight = (pair.shop ? 6 : 5) * h + 30;
         card = {(screen->psizex - cardWidth) / 2, (screen->psizey - cardHeight) / 2, cardWidth, cardHeight};
@@ -586,12 +589,15 @@ public:
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         ui.panel.Blit();
         const int left = footer.x, top = close.y, h = ui.lineHeight;
-        const auto heading = pair.shop ? ui.Label(L"ТОРГОВЛЯ", "TRADE")
-            : pair.IsTheft() ? ui.Label(L"КРАЖА", "STEAL")
-            : pair.other->GetMode() == INV_MODE_PLUNDER ? ui.Label(L"ОБЫСК", "LOOT") : ui.Label(L"СУНДУК", "CHEST");
-        ui.Text(left, top, heading, footer.width / 2, Bronze);
+        if (pair.CanTakeAll()) {
+            const bool enabled = !deal && sides[0].counts[static_cast<int>(Category::All)] > 0;
+            Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, enabled);
+        } else {
+            const auto heading = pair.shop ? ui.Label(L"ТОРГОВЛЯ", "TRADE") : ui.Label(L"КРАЖА", "STEAL");
+            ui.Text(left, top, heading, footer.width / 2, Bronze);
+        }
         if (pair.shop) ui.Text(left + footer.width / 2, top, ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left - footer.width / 2 - 12, Bright, true);
-        ui.Text(close.x, top, "Esc", close.width, Bronze, true);
+        ui.DrawCloseButton(close, deal ? std::nullopt : point);
         ui.Fill({left, top + h, footer.width, 1}, Rule);
         for (int i = 0; i < 2; ++i) {
             const auto& side = sides[i];
@@ -620,14 +626,9 @@ public:
         const auto controls = pair.shop ? ui.Label(L"ЛКМ  Купить или продать", "Click  Buy or sell")
                                         : pair.IsTheft() ? ui.Label(L"ЛКМ  Взять", "Click  Take")
                                         : ui.Label(L"ЛКМ  Взять или положить", "Click  Take or store");
-        const bool takeAll = pair.CanTakeAll();
-        const bool hasBulkButton = pair.shop || takeAll;
         ui.Text(left, footer.y + 8, status.empty() ? controls : status,
-                hasBulkButton ? bulkButton.x - left - 10 : footer.width, Bronze);
-        if (hasBulkButton) {
-            const bool enabled = takeAll ? !deal && sides[0].counts[static_cast<int>(Category::All)] > 0 : !marked.empty();
-            Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, enabled);
-        }
+                pair.shop ? bulkButton.x - left - 10 : footer.width, Bronze);
+        if (pair.shop) Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, !marked.empty());
         zrenderer->SetAlphaBlendSource(alpha);
 
         oCItem::SetLightingSwell(FALSE);
