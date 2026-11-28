@@ -8,7 +8,10 @@
 
 #include <array>
 #include <climits>
+#include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <intrin.h>
@@ -1016,6 +1019,44 @@ public:
 
 #include "inventory_trade.hpp"
 
+void TraceInventoryExit(const char* phase) {
+    struct RestoreLastError {
+        DWORD value;
+        ~RestoreLastError() { SetLastError(value); }
+    } restoreError{GetLastError()};
+
+    wchar_t path[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    auto* separator = std::wcsrchr(path, L'\\');
+    constexpr wchar_t filename[] = L"G2NRinventory-exit.log";
+    if (!separator || path + MAX_PATH - (separator + 1) < static_cast<std::ptrdiff_t>(std::size(filename))) return;
+    std::copy(std::begin(filename), std::end(filename), separator + 1);
+
+    static bool started = false;
+    const auto file = CreateFileW(path, started ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, started ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+
+    DWORD written;
+    if (!std::exchange(started, true)) {
+        const char* header = GetModuleHandleW(L"Hedin_Simple_Inventory.dll")
+            ? "G2NRinventory 0.1.45.1 - Hedin_Simple_Inventory.dll loaded\r\n"
+            : "G2NRinventory 0.1.45.1 - Hedin_Simple_Inventory.dll not found\r\n";
+        WriteFile(file, header, static_cast<DWORD>(std::strlen(header)), &written, nullptr);
+    }
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    char record[160];
+    const int count = std::snprintf(record, sizeof(record), "%02u:%02u:%02u.%03u [pid %lu] %s\r\n",
+        static_cast<unsigned>(time.wHour), static_cast<unsigned>(time.wMinute),
+        static_cast<unsigned>(time.wSecond), static_cast<unsigned>(time.wMilliseconds), GetCurrentProcessId(), phase);
+    if (count > 0 && count < static_cast<int>(sizeof(record))) {
+        WriteFile(file, record, static_cast<DWORD>(count), &written, nullptr);
+    }
+    CloseHandle(file);
+}
+
 void ApplyMouseAcquisition() {
     reinterpret_cast<int(__cdecl*)()>(0x004D3D30)();
 }
@@ -1037,10 +1078,15 @@ class InventorySession {
 
     bool ReleaseMouse(bool reacquire = true) {
         if (!std::exchange(active, false)) return false;
+        TraceInventoryExit("mouse: restore cursor");
         cursor.Leave();
         if (!std::exchange(restoreMouse, false) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
+        TraceInventoryExit("mouse: enable engine input");
         zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
-        if (reacquire) ApplyMouseAcquisition();
+        if (reacquire) {
+            TraceInventoryExit("mouse: reacquire DirectInput");
+            ApplyMouseAcquisition();
+        }
         return true;
     }
 
@@ -1102,6 +1148,7 @@ public:
     ~InventorySession() { StopMouse(); }
 
     bool StopMouse(bool reacquire = true) {
+        if (active) TraceInventoryExit("mouse: remove hooks");
         events.Stop();
         return ReleaseMouse(reacquire);
     }
@@ -1235,8 +1282,13 @@ bool InventoryAvailable() {
 bool CloseSession(bool reacquire = true) {
     std::unique_ptr<InventorySession> closing(std::exchange(session, nullptr));
     if (!closing) return false;
+    TraceInventoryExit("session: release input");
     if (!closing->trade.Pair().other) closing->panel.RememberPosition();
-    return closing->StopMouse(reacquire);
+    const bool restored = closing->StopMouse(reacquire);
+    TraceInventoryExit("session: destroy views");
+    closing.reset();
+    TraceInventoryExit("session: closed");
+    return restored;
 }
 
 bool PreparePairSession(const InventoryPair& pair) {
@@ -1260,7 +1312,9 @@ HotbarPanel& GetHotbar() {
 
 void ReleaseInventoryUi(bool reacquireMouse = false) {
     CloseSession(reacquireMouse);
+    TraceInventoryExit("UI: destroy hotbar");
     delete std::exchange(hotbar, nullptr);
+    TraceInventoryExit("UI: hotbar released");
     functionHeld.fill(false);
 }
 
@@ -1506,8 +1560,11 @@ void __fastcall DoneHotbar(oCGame* game, void* edx) {
         return;
     }
     const bool previous = std::exchange(endingGameSession, true);
+    TraceInventoryExit("oCGame::Done: release UI");
     ReleaseInventoryUi();
+    TraceInventoryExit("oCGame::Done: call engine");
     DoneHotbarHook(game, edx);
+    TraceInventoryExit("oCGame::Done: engine returned");
     endingGameSession = previous;
 }
 
@@ -1519,8 +1576,11 @@ void __fastcall InventoryMainMenu(CGameManager* manager, void* edx, int mode) {
     const bool restoreMouse = InventoryAvailable() && InventoryMouse::HasFocus(hWndApp);
     const bool previous = std::exchange(inMainMenu, true);
     // The menu can start teardown before it returns. Release preview worlds and views first.
+    TraceInventoryExit("CGameManager::Menu: release UI");
     ReleaseInventoryUi(restoreMouse);
+    TraceInventoryExit("CGameManager::Menu: call engine");
     MainMenuHook(manager, edx, mode);
+    TraceInventoryExit(manager->exitGame ? "CGameManager::Menu: quit selected" : "CGameManager::Menu: engine returned");
     if (manager->exitGame) BeginInventoryShutdown();
     inMainMenu = previous;
 }
@@ -1530,8 +1590,11 @@ auto StopInventoryHook = Union::CreateHook(
     SIGNATURE_OF(&CGameManager::Done), &StopInventory, Union::HookType::Hook_Detours);
 
 void __fastcall StopInventory(CGameManager* manager, void* edx) {
+    TraceInventoryExit("CGameManager::Done: release UI");
     BeginInventoryShutdown();
+    TraceInventoryExit("CGameManager::Done: call engine");
     StopInventoryHook(manager, edx);
+    TraceInventoryExit("CGameManager::Done: engine returned");
 }
 
 void __fastcall CloseInventory(oCNpcInventory*, void*);
@@ -1547,12 +1610,16 @@ void __fastcall CloseInventory(oCNpcInventory* inv, void* edx) {
     const bool previous = std::exchange(closingInventory, true);
     auto* input = zinput;
     const bool restoreMouse = CloseSession(false);
+    TraceInventoryExit("oCNpcInventory::Close: call engine");
     CloseHook(inv, edx);
+    TraceInventoryExit("oCNpcInventory::Close: engine returned");
     closingInventory = previous;
     if (restoreMouse && InventoryAvailable() && player && inv == &player->inventory2
         && zinput == input && input->GetDeviceEnabled(zINPUT_MOUSE)
         && !zCMenu::GetActive() && InventoryMouse::HasFocus(hWndApp)) {
+        TraceInventoryExit("oCNpcInventory::Close: reacquire DirectInput");
         ApplyMouseAcquisition();
+        TraceInventoryExit("oCNpcInventory::Close: DirectInput returned");
     }
 }
 
