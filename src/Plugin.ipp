@@ -133,28 +133,25 @@ void InitSprite(zCView& view, const char* name, int alpha = 255) {
 }
 
 bool DrawItemPreview(oCItem& item, zCWorld* world, zCView& view) {
-    auto* visual = item.GetVisual();
-    zCProgMeshProto* mesh = nullptr;
-    if (visual) {
-        auto* type = visual->_GetClassDef();
-        if (zCObject::CheckInheritance(zCProgMeshProto::classDef, type)) {
-            mesh = static_cast<zCProgMeshProto*>(visual);
-        } else if (zCObject::CheckInheritance(zCMorphMesh::classDef, type)) {
-            mesh = static_cast<zCMorphMesh*>(visual)->morphMesh;
-        }
-    }
-    bool ready = true;
-    if (mesh && mesh->subMeshList && mesh->numSubMeshes > 0) {
-        ready = false;
-        for (int i = 0; i < mesh->numSubMeshes; ++i) {
-            auto* material = mesh->subMeshList[i].material;
-            auto* texture = material ? material->GetAniTexture() : nullptr;
-            // Start loading before the preview pass without waiting on the resource thread.
-            if (!texture || texture->CacheIn(0.6f) == zRES_CACHED_IN) ready = true;
-        }
-    }
+    // The renderer loads preview textures. Only inspect readiness here.
     item.RenderItem(world, &view, 0.0f);
-    return ready && item.GetVisual();
+    auto* visual = item.GetVisual();
+    if (!visual) return false;
+
+    zCProgMeshProto* mesh = nullptr;
+    auto* type = visual->_GetClassDef();
+    if (zCObject::CheckInheritance(zCProgMeshProto::classDef, type)) {
+        mesh = static_cast<zCProgMeshProto*>(visual);
+    } else if (zCObject::CheckInheritance(zCMorphMesh::classDef, type)) {
+        mesh = static_cast<zCMorphMesh*>(visual)->morphMesh;
+    }
+    if (!mesh || !mesh->subMeshList || mesh->numSubMeshes <= 0) return true;
+    for (int i = 0; i < mesh->numSubMeshes; ++i) {
+        auto* material = mesh->subMeshList[i].material;
+        auto* texture = material ? material->GetAniTexture() : nullptr;
+        if (!texture || texture->cacheState == zRES_CACHED_IN) return true;
+    }
+    return false;
 }
 
 #include "inventory_hotbar.hpp"
@@ -1038,13 +1035,13 @@ class InventorySession {
     };
     std::optional<Press> pressedItem;
 
-    void ReleaseMouse(bool reacquire = true) {
-        if (!std::exchange(active, false)) return;
+    bool ReleaseMouse(bool reacquire = true) {
+        if (!std::exchange(active, false)) return false;
         cursor.Leave();
-        if (std::exchange(restoreMouse, false) && zinput && !zinput->GetDeviceEnabled(zINPUT_MOUSE)) {
-            zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
-            if (reacquire) ApplyMouseAcquisition();
-        }
+        if (!std::exchange(restoreMouse, false) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
+        zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
+        if (reacquire) ApplyMouseAcquisition();
+        return true;
     }
 
     std::optional<POINT> ScreenPoint(std::optional<POINT> position) const {
@@ -1104,9 +1101,9 @@ public:
 
     ~InventorySession() { StopMouse(); }
 
-    void StopMouse(bool reacquire = true) {
+    bool StopMouse(bool reacquire = true) {
         events.Stop();
-        ReleaseMouse(reacquire);
+        return ReleaseMouse(reacquire);
     }
 
     bool HasFocus() const { return InventoryMouse::HasFocus(window); }
@@ -1227,17 +1224,19 @@ HotbarPanel* hotbar = nullptr;
 bool shuttingDown = false;
 bool endingGameSession = false;
 bool inMainMenu = false;
+bool closingInventory = false;
 std::array<bool, HotbarSlots> functionHeld{};
 
 bool InventoryAvailable() {
-    return !shuttingDown && !endingGameSession && !inMainMenu && (!gameMan || !gameMan->exitGame);
+    return !shuttingDown && !endingGameSession && !inMainMenu && !closingInventory
+        && (!gameMan || !gameMan->exitGame);
 }
 
-void CloseSession(bool reacquire = true) {
+bool CloseSession(bool reacquire = true) {
     std::unique_ptr<InventorySession> closing(std::exchange(session, nullptr));
-    if (!closing) return;
+    if (!closing) return false;
     if (!closing->trade.Pair().other) closing->panel.RememberPosition();
-    closing->StopMouse(reacquire);
+    return closing->StopMouse(reacquire);
 }
 
 bool PreparePairSession(const InventoryPair& pair) {
@@ -1540,8 +1539,21 @@ auto CloseHook = Union::CreateHook(
     SIGNATURE_OF(&oCNpcInventory::Close), &CloseInventory, Union::HookType::Hook_Detours);
 
 void __fastcall CloseInventory(oCNpcInventory* inv, void* edx) {
-    if (player && inv == &player->inventory2 && session && !session->trade.Pair().other) CloseSession(InventoryAvailable());
+    if (!player || inv != &player->inventory2 || !session || session->trade.Pair().other) {
+        CloseHook(inv, edx);
+        return;
+    }
+    // Keep input and draw hooks from creating another session before the native window closes.
+    const bool previous = std::exchange(closingInventory, true);
+    auto* input = zinput;
+    const bool restoreMouse = CloseSession(false);
     CloseHook(inv, edx);
+    closingInventory = previous;
+    if (restoreMouse && InventoryAvailable() && player && inv == &player->inventory2
+        && zinput == input && input->GetDeviceEnabled(zINPUT_MOUSE)
+        && !zCMenu::GetActive() && InventoryMouse::HasFocus(hWndApp)) {
+        ApplyMouseAcquisition();
+    }
 }
 
 void __cdecl PollInventory();
