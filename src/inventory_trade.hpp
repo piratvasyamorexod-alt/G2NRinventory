@@ -277,13 +277,8 @@ class TradePanel {
     }
 
     std::string BulkActionLabel() const {
-        return pair.shop ? ui.Label(L"Продать отложенное", "Sell set-aside items")
-                         : ui.Label(L"Взять всё", "Take all");
-    }
-
-    std::string BulkButtonLabel() const {
-        auto label = BulkActionLabel();
-        if (pair.CanTakeAll()) label += "  [R]";
+        auto label = pair.shop ? ui.Label(L"Продать отложенное", "Sell set-aside items")
+                               : ui.Label(L"Взять всё", "Take all");
         if (ui.cyrillic) InventoryPanel::Normalize(label);
         return label;
     }
@@ -368,7 +363,7 @@ public:
         const int closeWidth = h + 8;
         close = {ui.bounds.Right() - pad - closeWidth, ui.bounds.y + pad, closeWidth, h};
         footer = {x, ui.bounds.Bottom() - 2 * h - pad, width - 2 * pad, 2 * h};
-        const int buttonWidth = (std::min)(footer.width / 2, ui.Width(BulkButtonLabel()) + 21);
+        const int buttonWidth = (std::min)(footer.width / 2, ui.Width(BulkActionLabel()) + 21);
         bulkButton = pair.CanTakeAll() ? Box{x, close.y - 4, buttonWidth, h + 4}
                                       : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
         const int cardWidth = (std::min)(width - 2 * pad, (std::max)(300, 13 * h));
@@ -591,7 +586,7 @@ public:
         const int left = footer.x, top = close.y, h = ui.lineHeight;
         if (pair.CanTakeAll()) {
             const bool enabled = !deal && sides[0].counts[static_cast<int>(Category::All)] > 0;
-            Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, enabled);
+            Control(bulkButton, BulkActionLabel(), deal ? std::nullopt : point, enabled);
         } else {
             const auto heading = pair.shop ? ui.Label(L"ТОРГОВЛЯ", "TRADE") : ui.Label(L"КРАЖА", "STEAL");
             ui.Text(left, top, heading, footer.width / 2, Bronze);
@@ -623,12 +618,14 @@ public:
                          (static_cast<int>(side.items.size()) + side.grid.columns - 1) / side.grid.columns, side.firstRow);
         }
         ui.Fill({left, footer.y, footer.width, 1}, Rule);
-        const auto controls = pair.shop ? ui.Label(L"ЛКМ  Купить или продать", "Click  Buy or sell")
-                                        : pair.IsTheft() ? ui.Label(L"ЛКМ  Взять", "Click  Take")
-                                        : ui.Label(L"ЛКМ  Взять или положить", "Click  Take or store");
-        ui.Text(left, footer.y + 8, status.empty() ? controls : status,
+        auto footerText = status;
+        if (footerText.empty()) {
+            if (pair.shop) footerText = ui.Label(L"ЛКМ  Купить или продать", "Click  Buy or sell");
+            else if (pair.IsTheft()) footerText = ui.Label(L"ЛКМ  Взять", "Click  Take");
+        }
+        ui.Text(left, footer.y + 8, footerText,
                 pair.shop ? bulkButton.x - left - 10 : footer.width, Bronze);
-        if (pair.shop) Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, !marked.empty());
+        if (pair.shop) Control(bulkButton, BulkActionLabel(), deal ? std::nullopt : point, !marked.empty());
         zrenderer->SetAlphaBlendSource(alpha);
 
         oCItem::SetLightingSwell(FALSE);
