@@ -15,7 +15,7 @@ HotbarAction ActionFor(oCItem& item) {
 
 struct HotbarStock { oCItem* item = nullptr; int amount = 0; };
 
-HotbarStock StockFor(oCNpcInventory& inv, int instance) {
+HotbarStock StockFor(oCNpcInventory& inv, int instance, const oCItem* only = nullptr) {
     HotbarStock result;
     if (instance < 0) return result;
     int reserved = history.ForSale(instance);
@@ -24,7 +24,7 @@ HotbarStock StockFor(oCNpcInventory& inv, int instance) {
         if (!item || item->amount <= 0 || item->GetInstance() != instance) continue;
         const int held = item->flags & ITM_FLAG_ACTIVE ? 0 : InventoryLayout::AllocateSale(item->amount, reserved);
         const int available = item->amount - held;
-        if (available <= 0) continue;
+        if (available <= 0 || (only && item != only)) continue;
         if (!result.item || (item->flags & ITM_FLAG_ACTIVE)) result.item = item;
         result.amount += (std::min)(available, INT_MAX - result.amount);
     }
@@ -51,23 +51,31 @@ bool HotbarInWorld() {
     return true;
 }
 
-bool IsInstantConsumable(oCItem& item) {
-    constexpr int consumables = ITM_CAT_FOOD | ITM_CAT_POTION;
-    // Items with a longer interaction sequence still need the native state machine.
-    return (item.mainflag & consumables) && ActionFor(item) == HotbarAction::Use
-        && item.GetStateEffectFunc(0) > 0 && item.GetStateEffectFunc(1) <= 0
+bool HasSingleUseEffect(oCItem& item) {
+    return item.GetStateEffectFunc(0) > 0 && item.GetStateEffectFunc(1) <= 0
         && item.GetStateEffectFunc(2) <= 0 && item.GetStateEffectFunc(3) <= 0;
 }
 
-void ConsumeInstantly(oCNpc& npc, oCItem& item) {
+bool IsInstantConsumable(oCItem& item) {
+    constexpr int consumables = ITM_CAT_FOOD | ITM_CAT_POTION;
+    // Items with a longer interaction sequence still need the native state machine.
+    return (item.mainflag & consumables) && ActionFor(item) == HotbarAction::Use && HasSingleUseEffect(item);
+}
+
+bool IsOpenablePackage(oCItem& item) {
+    return item.mainflag == ITM_CAT_NONE && _stricmp(item.scemeName.ToChar(), "MAPSEALED") == 0
+        && HasSingleUseEffect(item);
+}
+
+bool ConsumeInstantly(oCNpc& npc, oCItem& item) {
     if (!parser || npc.IsDead() || npc.GetInteractMob() || npc.interactItem
-        || !npc.GetHomeWorld() || item.amount <= 0 || (item.flags & ITM_FLAG_ACTIVE)) return;
+        || !npc.GetHomeWorld() || item.amount <= 0 || (item.flags & ITM_FLAG_ACTIVE)) return false;
 
     const int body = npc.GetBodyState();
     const int state = body & BS_ONLY_STATE;
     if ((body & (BS_MOD_TRANSFORMED | BS_MOD_CONTROLLED | BS_MOD_CONTROLLING))
         || (state > BS_SPRINT && state != BS_INVENTORY && state != BS_STUMBLE
-            && (state < BS_AIMNEAR || state > BS_CASTING))) return;
+            && (state < BS_AIMNEAR || state > BS_CASTING))) return false;
 
     auto* scripts = parser;
     const int callback = item.GetStateEffectFunc(0);
@@ -78,12 +86,12 @@ void ConsumeInstantly(oCNpc& npc, oCItem& item) {
     auto* itemSymbol = scripts->GetSymbol(itemIndex);
     if (!effect || effect->type != zPAR_TYPE_FUNC || effect->ele != 0
         || !selfSymbol || selfSymbol->type != zPAR_TYPE_INSTANCE
-        || !itemSymbol || itemSymbol->type != zPAR_TYPE_INSTANCE || !npc.CanUse(&item)) return;
+        || !itemSymbol || itemSymbol->type != zPAR_TYPE_INSTANCE || !npc.CanUse(&item)) return false;
 
     auto* previousSelf = selfSymbol->GetInstanceAdr();
     auto* previousItem = itemSymbol->GetInstanceAdr();
     auto* consumed = npc.RemoveFromInv(&item, 1);
-    if (!consumed) return;
+    if (!consumed) return false;
     consumed->AddRef();
 
     // The animated use event binds SELF and ITEM before calling on_state[0].
@@ -95,6 +103,7 @@ void ConsumeInstantly(oCNpc& npc, oCItem& item) {
 
     if (auto* world = consumed->GetHomeWorld()) world->RemoveVob(consumed);
     consumed->Release();
+    return true;
 }
 
 void UseHotbar(int slot) {

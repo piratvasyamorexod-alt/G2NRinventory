@@ -8,6 +8,7 @@
 
 #include <array>
 #include <climits>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <intrin.h>
@@ -187,7 +188,7 @@ InventoryPosition lastInventoryPosition;
 
 int CategoryTabHeight() { return std::clamp(screen->psizey / 32, 26, 40); }
 
-enum class Command { None, Use, Close, ArmorFull, ArmorOnly, ArmorSkin };
+enum class Command { None, Use, OpenAll, Close, ArmorFull, ArmorOnly, ArmorSkin };
 
 class InventoryPanel {
     friend class TradePanel;
@@ -229,70 +230,84 @@ class InventoryPanel {
     };
     std::optional<QuantityEdit> quantity;
 
-    struct ArmorMenu {
+    struct ItemMenu {
         POINT anchor;
         oCItem* item;
         int instance;
+        bool package;
     };
-    std::optional<ArmorMenu> armorMenu;
+    std::optional<ItemMenu> itemMenu;
 
-    using ArmorLabels = std::array<std::string, 3>;
+    struct MenuOption {
+        std::string label;
+        Command command = Command::None;
+        bool enabled = true;
+    };
 
-    ArmorLabels ArmorOptions() const {
-        return {Label(L"Надеть полностью", "Equip normally"), Label(L"Надеть как броню", "Equip as armor"),
-                Label(L"Надеть как скин", "Use as appearance")};
+    using MenuOptions = std::array<MenuOption, 3>;
+
+    MenuOptions ItemOptions() const {
+        if (itemMenu->package) {
+            return {{{Label(L"Открыть один", "Open one"), Command::Use},
+                     {Label(L"Открыть все", "Open all"), Command::OpenAll, Amount(selected) > 1},
+                     {}}};
+        }
+        return {{{Label(L"Надеть полностью", "Equip normally"), Command::ArmorFull},
+                 {Label(L"Надеть как броню", "Equip as armor"), Command::ArmorOnly},
+                 {Label(L"Надеть как скин", "Use as appearance"), Command::ArmorSkin, !itemMenu->item->visual_change.IsEmpty()}}};
     }
 
-    Box ArmorMenuBounds(const ArmorLabels& options) {
+    Box ItemMenuBounds(const MenuOptions& options) {
         constexpr int pad = 8;
-        int width = 0;
-        for (const auto& option : options) width = (std::max)(width, Width(option) + 4 * pad);
+        int width = 0, rows = 0;
+        for (const auto& option : options) {
+            if (option.command == Command::None) break;
+            width = (std::max)(width, Width(option.label) + 4 * pad);
+            ++rows;
+        }
         const int bottom = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey).bounds.y;
         const Box viewport{2, 2, screen->psizex - 4, bottom - 4};
-        return InventoryLayout::PlaceTooltip(viewport, armorMenu->anchor.x, armorMenu->anchor.y,
-            (std::min)(width, viewport.width),
-            (std::min)(viewport.height, 2 * pad + static_cast<int>(options.size()) * (lineHeight + 4)), 12);
+        return InventoryLayout::PlaceTooltip(viewport, itemMenu->anchor.x, itemMenu->anchor.y,
+            (std::min)(width, viewport.width), (std::min)(viewport.height, 2 * pad + rows * (lineHeight + 4)), 12);
     }
 
-    Box ArmorMenuRow(Box menu, int index) const {
+    Box ItemMenuRow(Box menu, int index) const {
         const int height = lineHeight + 4;
         return {menu.x + 4, menu.y + 8 + index * height, menu.width - 8, height};
     }
 
-    bool ArmorOptionEnabled(int index) const {
-        return index != 2 || !armorMenu->item->visual_change.IsEmpty();
-    }
-
-    void DrawArmorMenu(std::optional<POINT> point) {
-        const auto labels = ArmorOptions();
-        const auto menu = ArmorMenuBounds(labels);
+    void DrawItemMenu(std::optional<POINT> point) {
+        const auto options = ItemOptions();
+        const auto menu = ItemMenuBounds(options);
         Place(tooltipText, menu);
         tooltipText.ClrPrintwin();
         const auto alpha = zrenderer->GetAlphaBlendSource();
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         Fill(menu, 0xFF202318);
         Frame(menu, Rule);
-        for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
-            const auto row = ArmorMenuRow(menu, i);
-            const bool enabled = ArmorOptionEnabled(i);
-            const bool hovered = enabled && point && row.Hit(point->x, point->y);
+        for (int i = 0; i < static_cast<int>(options.size()); ++i) {
+            const auto& option = options[i];
+            if (option.command == Command::None) break;
+            const auto row = ItemMenuRow(menu, i);
+            const bool hovered = option.enabled && point && row.Hit(point->x, point->y);
             if (hovered) Fill(row, 0xFF35351F);
-            DrawText(tooltipText, row.x + 8, row.y + 2, labels[i], row.width - 16,
-                hovered ? Bright : enabled ? Paper : Rule);
+            DrawText(tooltipText, row.x + 8, row.y + 2, option.label, row.width - 16,
+                hovered ? Bright : option.enabled ? Paper : Rule);
         }
         zrenderer->SetAlphaBlendSource(alpha);
         tooltipText.DrawItems();
     }
 
-    Command ClickArmorMenu(POINT point) {
-        constexpr std::array actions{Command::ArmorFull, Command::ArmorOnly, Command::ArmorSkin};
-        const auto menu = ArmorMenuBounds(ArmorOptions());
+    Command ClickItemMenu(POINT point) {
+        const auto options = ItemOptions();
+        const auto menu = ItemMenuBounds(options);
         auto result = Command::None;
-        for (int i = 0; i < static_cast<int>(actions.size()); ++i) {
-            const auto row = ArmorMenuRow(menu, i);
-            if (row.Hit(point.x, point.y) && ArmorOptionEnabled(i)) result = actions[i];
+        for (int i = 0; i < static_cast<int>(options.size()); ++i) {
+            const auto& option = options[i];
+            if (option.command == Command::None) break;
+            if (option.enabled && ItemMenuRow(menu, i).Hit(point.x, point.y)) result = option.command;
         }
-        armorMenu.reset();
+        itemMenu.reset();
         return result;
     }
 
@@ -717,13 +732,14 @@ public:
     int Amount(int index) const { return Item(index) ? entries[index].quantity : 0; }
 
     oCItem* PressSource(POINT point) const {
-        return armorMenu || quantity || category == Category::Sale ? nullptr : Item(ItemAt(point));
+        return itemMenu || quantity || category == Category::Sale ? nullptr : Item(ItemAt(point));
     }
 
     bool IsPickingQuantity() const { return quantity.has_value(); }
-    bool IsArmorMenuOpen() const { return armorMenu.has_value(); }
-    void CancelArmorMenu() { armorMenu.reset(); }
+    bool IsItemMenuOpen() const { return itemMenu.has_value(); }
+    void CancelItemMenu() { itemMenu.reset(); }
     oCItem* SelectedItem() const { return Item(selected); }
+    int SelectedAmount() const { return Amount(selected); }
 
     bool SelectNative(oCNpcInventory& inv) const {
         if (category == Category::Sale || quantity || !Item(selected)) return false;
@@ -822,8 +838,8 @@ public:
             if (it != entries.end()) match = static_cast<int>(it - entries.begin());
         }
         SetSelection(match >= 0 ? match : selected >= 0 ? selected : firstRow * grid.columns, false);
-        if (armorMenu && (Item(selected) != armorMenu->item || armorMenu->item->GetInstance() != armorMenu->instance)) {
-            armorMenu.reset();
+        if (itemMenu && (Item(selected) != itemMenu->item || itemMenu->item->GetInstance() != itemMenu->instance)) {
+            itemMenu.reset();
         }
         if (useSelection) SelectNative(inv);
         if (quantity) {
@@ -860,7 +876,7 @@ public:
     }
 
     void Scroll(POINT p, int wheel) {
-        if (armorMenu || quantity || !wheel || !bounds.Hit(p.x, p.y)) return;
+        if (itemMenu || quantity || !wheel || !bounds.Hit(p.x, p.y)) return;
         if (tooltipMaxTop > 0 && (GetKeyState(VK_SHIFT) & 0x8000)) {
             auto* item = Item(ItemAt(p));
             if (item && item == tooltipItem && item->GetInstance() == tooltipInstance) {
@@ -888,7 +904,7 @@ public:
     }
 
     Command Click(POINT p, bool shift, oCNpcInventory& inv) {
-        if (armorMenu) return ClickArmorMenu(p);
+        if (itemMenu) return ClickItemMenu(p);
         if (quantity) {
             const auto [card, number, slider, confirm, cancel] = QuantityLayout();
             if (confirm.Hit(p.x, p.y)) ConfirmQuantity();
@@ -921,8 +937,9 @@ public:
         const bool returning = category == Category::Sale;
         if (!shift) {
             if (returning) return Command::None;
-            if (!IsBodyArmor(*item)) return Command::Use;
-            armorMenu.emplace(ArmorMenu{p, item, item->GetInstance()});
+            const bool package = IsOpenablePackage(*item);
+            if (!package && !IsBodyArmor(*item)) return Command::Use;
+            itemMenu.emplace(ItemMenu{p, item, item->GetInstance(), package});
             inv.SetHandleEventTop();
             return Command::None;
         }
@@ -947,7 +964,7 @@ public:
         const int left = bounds.x + inset;
         Text(left, close.y, Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left, Bright);
         DrawCloseButton(point);
-        DrawTabs(tabs, category, counts, armorMenu || quantity || dragging ? std::nullopt : point);
+        DrawTabs(tabs, category, counts, itemMenu || quantity || dragging ? std::nullopt : point);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
         const int first = firstRow * grid.columns, slots = grid.columns * grid.rows;
         for (int slot = 0; slot < slots; ++slot) {
@@ -993,7 +1010,7 @@ public:
         }
         zrenderer->SetAlphaBlendSource(previousAlpha);
         textView.DrawItems();
-        if (armorMenu) DrawArmorMenu(point);
+        if (itemMenu) DrawItemMenu(point);
         else if (quantity) DrawQuantity(point);
         else if (dragging || (point && DrawTabTooltip(tabs, *point))) DrawTooltip(nullptr, 0, std::nullopt);
         else DrawTooltip(Item(hover), Amount(hover), point);
@@ -1079,6 +1096,12 @@ public:
     TradePanel trade{panel};
     bool closeLootRequested = false;
 
+    struct PackageOpening {
+        oCItem* item;
+        int instance, remaining;
+    };
+    std::optional<PackageOpening> opening;
+
     ~InventorySession() { StopMouse(); }
 
     void StopMouse(bool reacquire = true) {
@@ -1129,8 +1152,8 @@ public:
         const auto input = events.Take();
         if (const auto right = ClickPoint(input.rightClick, VK_RBUTTON, rightHeld)) {
             if (std::exchange(pressedItem, std::nullopt)) return Command::None;
-            if (panel.IsArmorMenuOpen()) {
-                panel.CancelArmorMenu();
+            if (panel.IsItemMenuOpen()) {
+                panel.CancelItemMenu();
                 return Command::None;
             }
             if (!panel.IsPickingQuantity()) {
@@ -1152,10 +1175,10 @@ public:
         const auto pointer = listening && released ? ScreenPoint(input.leftRelease) : point;
         panel.DragQuantity(point, held);
         if (click || (pressedItem && released) || (wheel && input.wheel)) {
-            const bool wasChoosingArmor = panel.IsArmorMenuOpen();
+            const bool wasChoosingAction = panel.IsItemMenuOpen();
             panel.Layout();
             panel.Refresh(inv);
-            if (wasChoosingArmor && !panel.IsArmorMenuOpen()) return Command::None;
+            if (wasChoosingAction && !panel.IsItemMenuOpen()) return Command::None;
         }
         const bool shift = input.leftClick ? input.leftShift : (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
         if (click) {
@@ -1345,12 +1368,36 @@ void UseSelected(oCNpcInventory& inv) {
     }
 }
 
+void PumpPackageOpening(oCNpcInventory& inv) {
+    auto* active = session;
+    auto* npc = player;
+    if (!active || !active->opening || !active->HasFocus() || !npc || &npc->inventory2 != &inv) return;
+
+    constexpr int packagesPerFrame = 8;
+    for (int i = 0; i < packagesPerFrame && active->opening; ++i) {
+        const auto pending = *active->opening;
+        const auto stock = StockFor(inv, pending.instance, pending.item);
+        if (!stock.item || !IsOpenablePackage(*stock.item)) {
+            active->opening.reset();
+            return;
+        }
+        if (--active->opening->remaining == 0) active->opening.reset();
+        const bool opened = ConsumeInstantly(*npc, *stock.item);
+        if (session != active || player != npc) return;
+        if (!opened) {
+            active->opening.reset();
+            return;
+        }
+        if (!InventoryAvailable() || !PersonalInventory(&inv)) return;
+    }
+}
+
 int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
     if (IsLootInput(inv)) return HandleLootKey(key);
     if (!session || session->trade.Pair().other || !PersonalInventory(inv) || !zinput) return KeyHook(inv, edx, key);
     auto& panel = session->panel;
-    if (panel.IsArmorMenuOpen()) {
-        if (key == KEY_ESCAPE || zinput->GetFirstBindedLogicalKey(key) == zLOGICKEY_INVENTORY) panel.CancelArmorMenu();
+    if (panel.IsItemMenuOpen()) {
+        if (key == KEY_ESCAPE || zinput->GetFirstBindedLogicalKey(key) == zLOGICKEY_INVENTORY) panel.CancelItemMenu();
         return TRUE;
     }
     if (panel.QuantityKey(key, *inv)) return TRUE;
@@ -1535,15 +1582,25 @@ void __cdecl PollInventory() {
         session = next.release();
     }
     const auto result = session->Poll(inv);
-    if (result == Command::Close) player->CloseInventory();
-    else if (result == Command::Use) UseSelected(inv);
-    else if (result != Command::None) {
+    if (result == Command::Close) {
+        player->CloseInventory();
+        return;
+    }
+    if (result == Command::Use) UseSelected(inv);
+    else if (result == Command::OpenAll) {
+        auto* item = session->panel.SelectedItem();
+        const int amount = session->panel.SelectedAmount();
+        if (item && amount > 0 && IsOpenablePackage(*item)) {
+            session->opening.emplace(InventorySession::PackageOpening{item, item->GetInstance(), amount});
+        }
+    } else if (result != Command::None) {
         if (auto* armor = session->panel.SelectedItem()) {
             const auto action = result == Command::ArmorFull ? ArmorAction::Full
                 : result == Command::ArmorOnly ? ArmorAction::Armor : ArmorAction::Skin;
             ApplyArmorAction(*player, *armor, action);
         }
     }
+    PumpPackageOpening(inv);
 }
 
 } // namespace
