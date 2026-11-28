@@ -245,7 +245,7 @@ class InventoryPanel {
 
     MenuOptions ItemOptions() const {
         if (itemMenu->package) {
-            return {{{Label(L"Открыть один", "Open one"), Command::Use},
+            return {{{Label(L"Открыть", "Open"), Command::Use},
                      {Label(L"Открыть все", "Open all"), Command::OpenAll, Amount(selected) > 1},
                      {}}};
         }
