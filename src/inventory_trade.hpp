@@ -45,6 +45,11 @@ struct InventoryPair {
     bool IsLoot() const { return other && !shop; }
     bool Contains(const oCItemContainer* container) const { return container == other || container == hero; }
     bool IsTheft() const { return IsLoot() && other->GetMode() == INV_MODE_STEAL; }
+    bool CanTakeAll() const {
+        if (!IsLoot()) return false;
+        const int mode = other->GetMode();
+        return mode == INV_MODE_CONTAINER || mode == INV_MODE_PLUNDER;
+    }
     oCItemContainer& Side(int index) const { return index == 0 ? *other : *hero; }
     bool IsActive() const {
         if (!other || !player || hero != &player->inventory2) return false;
@@ -161,6 +166,20 @@ class TradePanel {
         if (loot && limit == 1) Confirm();
     }
 
+    void BeginTakeAll() {
+        if (!pair.IsActive()) return;
+        std::vector<Lot> lots;
+        for (auto* node = pair.other->contents->GetNextInList(); node; node = node->GetNextInList()) {
+            auto* item = node->GetData();
+            if (item && item->amount > 0) lots.push_back({item, item->GetInstance(), item->amount, 0});
+        }
+        if (lots.empty()) return;
+
+        deal.emplace(Deal{true, true, false, std::move(lots)});
+        status.clear();
+        Confirm();
+    }
+
     void Confirm() {
         if (!deal || deal->started) return;
         if (!deal->bulk) {
@@ -257,16 +276,29 @@ class TradePanel {
         ui.Text(x, area.y + (area.height - ui.lineHeight) / 2, label, area.Right() - x - 4, enabled ? Paper : Bronze);
     }
 
+    std::string BulkActionLabel() const {
+        return pair.shop ? ui.Label(L"Продать отложенное", "Sell set-aside items")
+                         : ui.Label(L"Взять всё", "Take all");
+    }
+
+    std::string BulkButtonLabel() const {
+        auto label = BulkActionLabel();
+        if (pair.CanTakeAll()) label += "  [R]";
+        return label;
+    }
+
     void DrawDeal(std::optional<POINT> point) {
         ui.Fill(card, 0xFF181C15);
         ui.Frame(card, Bronze);
         const int x = card.x + 14, w = card.width - 28, h = ui.lineHeight;
-        const auto title = deal->bulk ? ui.Label(L"Продать отложенное", "Sell set-aside items")
+        const auto title = deal->bulk ? BulkActionLabel()
             : pair.IsLoot() ? TransferLabel(L"Взять", "Take", L"Положить", "Store")
                             : TransferLabel(L"Купить", "Buy", L"Продать", "Sell");
         ui.Text(x, card.y + 10, title, w, Bronze);
         if (deal->started) {
-            ui.Text(x, card.y + 10 + 2 * h, ui.Label(L"Обменено", "Transferred") + "  " + std::to_string(deal->moved), w);
+            const auto progress = deal->bulk && pair.IsLoot() ? ui.Label(L"Взято", "Taken")
+                                                              : ui.Label(L"Обменено", "Transferred");
+            ui.Text(x, card.y + 10 + 2 * h, progress + "  " + std::to_string(deal->moved), w);
             Control(cancel, ui.Label(L"Остановить", "Stop"), point);
             return;
         }
@@ -334,7 +366,7 @@ public:
         }
         close = {ui.bounds.Right() - pad - ui.Width("Esc") - 9, ui.bounds.y + pad, ui.Width("Esc") + 9, h};
         footer = {x, ui.bounds.Bottom() - 2 * h - pad, width - 2 * pad, 2 * h};
-        const int button = (std::min)(footer.width / 2, ui.Width(ui.Label(L"Продать отложенное", "Sell set-aside items")) + 21);
+        const int button = (std::min)(footer.width / 2, ui.Width(BulkButtonLabel()) + 21);
         bulkButton = {footer.Right() - button, footer.y + 4, button, h + 8};
         const int cardWidth = (std::min)(width - 2 * pad, (std::max)(300, 13 * h));
         const int cardHeight = (pair.shop ? 6 : 5) * h + 30;
@@ -467,6 +499,10 @@ public:
                 return false;
             }
         }
+        if (pair.CanTakeAll() && bulkButton.Hit(point.x, point.y)) {
+            BeginTakeAll();
+            return false;
+        }
         if (pair.shop && bulkButton.Hit(point.x, point.y) && !marked.empty()) {
             deal.emplace(Deal{false, true, true, marked});
             status.clear();
@@ -518,6 +554,10 @@ public:
                 else if (key == KEY_LEFT && deal->amount > 1) --deal->amount;
                 else if (key == KEY_RIGHT && deal->amount < deal->lots.front().amount) ++deal->amount;
             }
+            return false;
+        }
+        if (key == KEY_R && pair.CanTakeAll()) {
+            BeginTakeAll();
             return false;
         }
         if (key == KEY_RETURN || key == KEY_NUMPADENTER) {
@@ -580,8 +620,14 @@ public:
         const auto controls = pair.shop ? ui.Label(L"ЛКМ  Купить или продать", "Click  Buy or sell")
                                         : pair.IsTheft() ? ui.Label(L"ЛКМ  Взять", "Click  Take")
                                         : ui.Label(L"ЛКМ  Взять или положить", "Click  Take or store");
-        ui.Text(left, footer.y + 8, status.empty() ? controls : status, pair.shop ? bulkButton.x - left - 10 : footer.width, Bronze);
-        if (pair.shop) Control(bulkButton, ui.Label(L"Продать отложенное", "Sell set-aside items"), deal ? std::nullopt : point, !marked.empty());
+        const bool takeAll = pair.CanTakeAll();
+        const bool hasBulkButton = pair.shop || takeAll;
+        ui.Text(left, footer.y + 8, status.empty() ? controls : status,
+                hasBulkButton ? bulkButton.x - left - 10 : footer.width, Bronze);
+        if (hasBulkButton) {
+            const bool enabled = takeAll ? !deal && sides[0].counts[static_cast<int>(Category::All)] > 0 : !marked.empty();
+            Control(bulkButton, BulkButtonLabel(), deal ? std::nullopt : point, enabled);
+        }
         zrenderer->SetAlphaBlendSource(alpha);
 
         oCItem::SetLightingSwell(FALSE);

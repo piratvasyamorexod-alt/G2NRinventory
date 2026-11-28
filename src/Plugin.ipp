@@ -1259,7 +1259,7 @@ bool IsLootInput(oCItemContainer* container) {
 
 int HandleLootKey(int key) {
     if (!session->HasFocus() || session->closeLootRequested) return TRUE;
-    if (zinput && key != KEY_TAB) {
+    if (zinput && key != KEY_TAB && (key != KEY_R || !session->trade.Pair().CanTakeAll())) {
         const auto logical = zinput->GetFirstBindedLogicalKey(key);
         if (logical == zLOGICKEY_END || logical == zLOGICKEY_INVENTORY) key = KEY_ESCAPE;
     }
