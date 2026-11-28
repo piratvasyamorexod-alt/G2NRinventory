@@ -209,6 +209,7 @@ class InventoryPanel {
     std::vector<Entry> entries;
     std::vector<oCItem*> nativeItems;
     std::array<int, CategoryCount> counts{};
+    std::int64_t wallet = 0;
     Category category = lastInventoryPosition.category;
     int inset = 0, lineHeight = 0, firstRow = lastInventoryPosition.firstRow;
     int selected = -1;
@@ -755,6 +756,8 @@ public:
         nativeItems.clear();
         entries.clear();
         counts.fill(0);
+        wallet = 0;
+        const int currency = oCItemContainer::GetCurrencyInstance();
         std::array<bool, InventoryHistory::History::MaximumRecent> recentSeen{};
         std::map<int, int> remainingSale, ownedForSale;
         bool foundCyrillic = false;
@@ -765,6 +768,7 @@ public:
             if (!item || item->amount <= 0) continue;
             const auto categoryOfItem = Classify(*item);
             const int instance = item->GetInstance();
+            if (currency >= 0 && instance == currency) wallet += item->amount;
             const int reserved = history.ForSale(instance);
             int forSale = 0;
             if (reserved > 0 && !(item->flags & ITM_FLAG_ACTIVE)) {
@@ -927,7 +931,7 @@ public:
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         panel.Blit();
         const int left = bounds.x + inset;
-        Text(left, close.y, Label(L"ИНВЕНТАРЬ", "INVENTORY"), close.x - left, Bronze);
+        Text(left, close.y, Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left, Bright);
         Text(close.x, close.y, "Esc", close.width, point && close.Hit(point->x, point->y) ? Bright : Bronze, true);
         DrawTabs(tabs, category, counts, armorMenu || quantity || dragging ? std::nullopt : point);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
