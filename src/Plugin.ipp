@@ -376,6 +376,19 @@ class InventoryPanel {
         Fill({box.Right() - 1, box.y + 1, 1, box.height - 2}, color);
     }
 
+    void DrawCloseButton(std::optional<POINT> point) {
+        const auto ink = point && close.Hit(point->x, point->y) ? Bright : Bronze;
+        const int size = std::clamp(close.height * 2 / 3, 8, 20);
+        const int stroke = size >= 11 ? 2 : 1;
+        const int x = close.x + (close.width - size) / 2;
+        const int y = close.y + (close.height - size) / 2;
+        const int diagonal = size - stroke;
+        for (int i = 0; i <= diagonal; ++i) {
+            Fill({x + i, y + i, stroke, stroke}, ink);
+            Fill({x + diagonal - i, y + i, stroke, stroke}, ink);
+        }
+    }
+
     void DrawMarker(zCView& sprite, int x, int y, int size) {
         if (!sprite.backTex) return;
         Place(sprite, {x, y, size, size});
@@ -747,7 +760,8 @@ public:
         grid.area.x += bounds.x;
         grid.area.y += bounds.y;
         const int top = bounds.y + inset;
-        close = {bounds.Right() - inset - Width("Esc") - 8, top, Width("Esc") + 8, lineHeight};
+        const int closeWidth = lineHeight + 8;
+        close = {bounds.Right() - inset - closeWidth, top, closeWidth, lineHeight};
         tabs.MoveBy(bounds.x + inset, top + lineHeight + 4);
         listBar = {grid.area.Right(), grid.area.y, scrollWidth, grid.area.height};
     }
@@ -932,7 +946,7 @@ public:
         panel.Blit();
         const int left = bounds.x + inset;
         Text(left, close.y, Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left, Bright);
-        Text(close.x, close.y, "Esc", close.width, point && close.Hit(point->x, point->y) ? Bright : Bronze, true);
+        DrawCloseButton(point);
         DrawTabs(tabs, category, counts, armorMenu || quantity || dragging ? std::nullopt : point);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
         const int first = firstRow * grid.columns, slots = grid.columns * grid.rows;
