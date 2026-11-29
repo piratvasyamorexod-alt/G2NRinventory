@@ -67,21 +67,33 @@ int WeaponDamage(oCItem& item) {
 
 struct EquippedGear {
     std::optional<int> melee, ranged;
-    std::optional<std::int64_t> armor;
+    const oCItem* armor;
 
-    explicit EquippedGear(oCNpc& npc) {
+    static const oCItem* WornArmor(oCNpc& npc) {
+        const auto* equipped = npc.GetEquippedArmor();
+        const auto isWorn = [](const oCItem* item) {
+            return item && (item->flags & ITM_FLAG_ACTIVE) && IsBodyArmor(*item);
+        };
+        if (isWorn(equipped)) return equipped;
+        for (auto* node = npc.inventory2.inventory.GetNextInList(); node; node = node->GetNextInList()) {
+            if (const auto* item = node->GetData(); isWorn(item)) return item;
+        }
+        return equipped && IsBodyArmor(*equipped) ? equipped : nullptr;
+    }
+
+    explicit EquippedGear(oCNpc& npc) : armor(WornArmor(npc)) {
         if (auto* weapon = npc.GetEquippedMeleeWeapon()) melee = WeaponDamage(*weapon);
         if (auto* weapon = npc.GetEquippedRangedWeapon()) ranged = WeaponDamage(*weapon);
-        if (const auto* worn = npc.GetEquippedArmor()) armor = InventoryTrade::ProtectionTotal(worn->protection);
     }
 
     bool IsUpgrade(const oCItem& item, Category category, int damage) const {
+        if (item.flags & ITM_FLAG_ACTIVE) return false;
         if (category == Category::Weapons) {
             const auto& equipped = item.mainflag & ITM_CAT_NF ? melee : ranged;
             return equipped && damage > *equipped;
         }
-        return category == Category::Armor && !(item.flags & ITM_FLAG_SHIELD) && armor
-            && InventoryTrade::ProtectionTotal(item.protection) > *armor;
+        return armor && &item != armor && IsBodyArmor(item)
+            && InventoryTrade::CompareProtection(item.protection, armor->protection) == InventoryTrade::ProtectionOrder::Higher;
     }
 };
 
@@ -161,6 +173,31 @@ constexpr std::array<DamageLabel, oEDamageIndex_MAX> DamageLabels{{
     {L"Барьер", "Barrier"}, {L"Дробящий", "Blunt"}, {L"Рубящий", "Edge"}, {L"Огонь", "Fire"},
     {L"Отбрасывание", "Fly"}, {L"Магия", "Magic"}, {L"Колющий", "Point"}, {L"Падение", "Fall"}
 }};
+
+struct ProtectionLabel {
+    const char* symbol;
+    const wchar_t* ru;
+    const char* en;
+};
+constexpr std::array<ProtectionLabel, oEDamageIndex_MAX> ProtectionLabels{{
+    {"NAME_PROT_BARRIER", L"Защита от барьера", "Protection against barrier"},
+    {"NAME_PROT_BLUNT", L"Защита от дробящего урона", "Protection against blunt damage"},
+    {"NAME_PROT_EDGE", L"Защита от оружия", "Protection against weapons"},
+    {"NAME_PROT_FIRE", L"Защита от огня", "Protection against fire"},
+    {"NAME_PROT_FLY", L"Защита от отбрасывания", "Protection against knockback"},
+    {"NAME_PROT_MAGIC", L"Защита от магии", "Protection against magic"},
+    {"NAME_PROT_POINT", L"Защита от стрел", "Protection against arrows"},
+    {"NAME_PROT_FALL", L"Защита от падения", "Protection against falling"},
+}};
+
+std::string ScriptProtectionLabel(const char* name) {
+    auto* symbol = parser ? parser->GetSymbol(name) : nullptr;
+    if (!symbol || symbol->type != zPAR_TYPE_STRING || symbol->ele != 1
+        || symbol->HasFlag(zPAR_FLAG_CLASSVAR) || !symbol->HasFlag(zPAR_FLAG_CONST)) return {};
+    zSTRING text;
+    symbol->GetValue(text, 0);
+    return text.ToChar();
+}
 constexpr std::array<DamageLabel, NPC_ATR_MAX> AttributeLabels{{
     {L"Здоровье", "Health"}, {L"Макс. здоровье", "Max health"}, {L"Мана", "Mana"}, {L"Макс. мана", "Max mana"},
     {L"Сила", "Strength"}, {L"Ловкость", "Dexterity"}, {L"Регенерация здоровья", "Health regeneration"},
@@ -563,11 +600,36 @@ class InventoryPanel {
             }
             if (item.mainflag & ITM_CAT_NF && item.range > 0) add(L"Дальность удара", "Melee reach", item.range);
         }
+        const oCItem* worn = IsBodyArmor(item) && !(item.flags & ITM_FLAG_ACTIVE)
+            ? EquippedGear::WornArmor(*player) : nullptr;
+        if (worn == &item) worn = nullptr;
+        std::array<bool, oEDamageIndex_MAX> shownProtection{};
         bool hasProtection = false;
         for (int i = 0; i < oEDamageIndex_MAX; ++i) {
-            if (!item.protection[i]) continue;
-            if (!std::exchange(hasProtection, true)) lines.push_back({Label(L"Защита", "Protection"), Bronze});
-            add(DamageLabels[i].ru, DamageLabels[i].en, item.protection[i]);
+            const auto protection = item.protection[i];
+            const auto delta = worn ? static_cast<std::int64_t>(protection) - worn->protection[i] : 0;
+            if (!protection && !delta) continue;
+            if (!std::exchange(hasProtection, true)) {
+                auto heading = Label(L"Защита", "Protection");
+                if (worn) {
+                    switch (InventoryTrade::CompareProtection(item.protection, worn->protection)) {
+                    case InventoryTrade::ProtectionOrder::Higher:
+                        heading += Label(L" (выше по сумме)", " (higher total)"); break;
+                    case InventoryTrade::ProtectionOrder::Lower:
+                        heading += Label(L" (ниже по сумме)", " (lower total)"); break;
+                    case InventoryTrade::ProtectionOrder::Equal:
+                        heading += Label(L" (сумма равна)", " (equal total)"); break;
+                    }
+                }
+                lines.push_back({std::move(heading), Bronze});
+            }
+            auto line = Label(DamageLabels[i].ru, DamageLabels[i].en) + "  " + std::to_string(protection);
+            if (delta != 0) {
+                line += delta > 0 ? " (+" : " (";
+                line += std::to_string(delta) + ")";
+            }
+            wrap(std::move(line), delta > 0 ? Equipped : delta < 0 ? Missing : Paper);
+            shownProtection[i] = true;
         }
         for (int i = 0; i < ITM_COND_MAX; ++i) {
             const int attribute = item.cond_atr[i], required = item.cond_value[i];
@@ -595,12 +657,26 @@ class InventoryPanel {
             }
             return false;
         };
+        const auto repeatsProtection = [&](std::string_view label, int value) {
+            using InventoryTrade::RepeatsProtection;
+            for (int i = 0; i < oEDamageIndex_MAX; ++i) {
+                if (!shownProtection[i] || value != item.protection[i]) continue;
+                const auto& caption = ProtectionLabels[i];
+                const auto matches = [&](const std::string& name) {
+                    return RepeatsProtection(label, value, item.protection[i], name);
+                };
+                if (matches(Label(DamageLabels[i].ru, DamageLabels[i].en))
+                    || matches(Label(caption.ru, caption.en))
+                    || matches(ScriptProtectionLabel(caption.symbol))) return true;
+            }
+            return false;
+        };
         for (int i = 0; i < ITM_TEXT_MAX; ++i) {
             const std::string text = item.GetText(i).ToChar();
             if (text.empty() || text == name || text == description) continue;
             const int value = item.GetCount(i);
-            const auto end = text.find_last_not_of(" :\t");
-            const std::string_view label(text.data(), end == std::string::npos ? 0 : end + 1);
+            const auto label = InventoryTrade::StatLabel(text);
+            if (repeatsProtection(label, value)) continue;
             if (value > 0 && ((weapon && value == damage && label == Label(L"Урон", "Damage"))
                 || (value == item.value && (label == Label(L"Цена", "Value") || label == "Price"))
                 || (hasRequirement(NPC_ATR_STRENGTH, value) && label == Label(L"Необходимо силы", "Strength required"))
@@ -1089,7 +1165,7 @@ public:
             const int index = first + slot;
             if (auto* item = Item(index)) {
                 const auto& entry = entries[index];
-                const bool upgrade = !(item->flags & ITM_FLAG_ACTIVE) && gear.IsUpgrade(*item, entry.category, entry.damage);
+                const bool upgrade = gear.IsUpgrade(*item, entry.category, entry.damage);
                 DrawItemMarkers(*item, grid.Cell(slot), upgrade);
             }
         }

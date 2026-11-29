@@ -433,7 +433,8 @@ public:
                 const int amount = side.category == Category::Sale ? held : matches ? available : 0;
                 if (amount > 0) {
                     const int damage = kind == Category::Weapons ? WeaponDamage(*item) : 0;
-                    side.items.push_back({item, price, {0, kind, damage, rank, amount}, !hero && gear.IsUpgrade(*item, kind, damage)});
+                    const bool upgrade = (!hero || kind == Category::Armor) && gear.IsUpgrade(*item, kind, damage);
+                    side.items.push_back({item, price, {0, kind, damage, rank, amount}, upgrade});
                 }
             }
             std::stable_sort(side.items.begin(), side.items.end(), [&](const Slot& a, const Slot& b) {

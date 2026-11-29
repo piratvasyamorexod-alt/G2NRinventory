@@ -252,4 +252,23 @@ int main() {
     assert(InventoryTrade::ProtectionTotal(tiesArmor) == InventoryTrade::ProtectionTotal(wornArmor));
     assert(InventoryTrade::ProtectionTotal(betterArmor) > InventoryTrade::ProtectionTotal(wornArmor));
     assert(InventoryTrade::ProtectionTotal(largeProtection) == std::int64_t{INT_MAX} * 2);
+
+    using InventoryTrade::CompareProtection;
+    using InventoryTrade::ProtectionOrder;
+    using InventoryTrade::RepeatsProtection;
+    const int boatswain[]{0, 70, 70, 10, 0, 10, 70, 0};
+    const int dragonHunter[]{0, 85, 85, 35, 0, 15, 85, 0};
+    assert(InventoryTrade::ProtectionTotal(boatswain) == 230);
+    assert(InventoryTrade::ProtectionTotal(dragonHunter) == 305);
+    assert(CompareProtection(dragonHunter, boatswain) == ProtectionOrder::Higher);
+    assert(CompareProtection(boatswain, dragonHunter) == ProtectionOrder::Lower);
+    assert(CompareProtection(wornArmor, tiesArmor) == ProtectionOrder::Equal);
+    assert(RepeatsProtection("  Защита от оружия: ", 85, dragonHunter[2], "Защита от оружия"));
+    assert(RepeatsProtection("Защита от стрел:", 85, dragonHunter[6], "Защита от стрел"));
+    assert(RepeatsProtection("Защита от огня:", 35, dragonHunter[3], "Защита от огня"));
+    assert(RepeatsProtection("Защита от магии:", 10, boatswain[5], "Защита от магии"));
+    assert(RepeatsProtection("Schutz vor Waffen:", 85, dragonHunter[2], "Schutz vor Waffen"));
+    assert(!RepeatsProtection("Защита от оружия:", 90, dragonHunter[2], "Защита от оружия"));
+    assert(!RepeatsProtection("Требуется сила:", 85, dragonHunter[2], "Защита от оружия"));
+    assert(!RepeatsProtection(":", 85, dragonHunter[2], ""));
 }
