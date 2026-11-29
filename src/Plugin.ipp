@@ -604,12 +604,10 @@ class InventoryPanel {
             ? EquippedGear::WornArmor(*player) : nullptr;
         if (worn == &item) worn = nullptr;
         std::array<bool, oEDamageIndex_MAX> shownProtection{};
-        bool hasProtection = false;
         for (int i = 0; i < oEDamageIndex_MAX; ++i) {
             const auto protection = item.protection[i];
             const auto delta = worn ? static_cast<std::int64_t>(protection) - worn->protection[i] : 0;
             if (!protection && !delta) continue;
-            if (!std::exchange(hasProtection, true)) lines.push_back({Label(L"Защита", "Protection"), Bronze});
             auto line = Label(DamageLabels[i].ru, DamageLabels[i].en) + "  " + std::to_string(protection);
             if (delta != 0) {
                 line += delta > 0 ? " (+" : " (";
