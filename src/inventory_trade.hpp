@@ -96,6 +96,7 @@ class TradePanel {
     InventoryPair pair;
     std::array<Side, 2> sides;
     Box close, bulkButton, footer, card, confirm, cancel, number, slider;
+    int headerRuleY = 0;
     int currency = -1;
     std::int64_t wallet = 0;
     std::vector<Lot> marked;
@@ -338,6 +339,10 @@ public:
         const int h = ui.lineHeight = (std::max)(12, ui.panel.GetFont()->GetFontY()) + 4;
         const int gap = std::clamp(screen->psizey / 360, 2, 5);
         const int pad = std::clamp(screen->psizey / 80, 8, 20);
+        const bool takeAll = pair.CanTakeAll();
+        const int headerHeight = h + (takeAll ? 4 : 0);
+        const int headerGap = takeAll ? (std::max)(4, pad / 2) : 0;
+        const int headerExtra = headerHeight - h + headerGap;
         const int target = std::clamp(screen->psizey / 15, 40, 108);
         const int preferredPane = 13 * (target + gap) / 2;
         const int width = (std::min)(screen->psizex * 94 / 100, 2 * preferredPane + 5 * pad);
@@ -351,7 +356,8 @@ public:
         ui.bounds = {(screen->psizex - width) / 2, (screen->psizey - height) / 2, width, height};
         Place(ui.panel, ui.bounds);
         Place(ui.textView, ui.bounds);
-        const int x = ui.bounds.x + pad, tabsTop = ui.bounds.y + 2 * h + 2 * pad;
+        const int x = ui.bounds.x + pad;
+        const int tabsTop = ui.bounds.y + 2 * h + 2 * pad + headerExtra;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
             grid.area.y = tabsTop + tabsHeight + gap;
@@ -361,11 +367,13 @@ public:
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
         }
         const int closeWidth = h + 8;
-        close = {ui.bounds.Right() - pad - closeWidth, ui.bounds.y + pad, closeWidth, h};
-        footer = {x, ui.bounds.Bottom() - 2 * h - pad, width - 2 * pad, 2 * h};
+        close = {ui.bounds.Right() - pad - closeWidth, ui.bounds.y + pad, closeWidth, headerHeight};
+        headerRuleY = close.Bottom() + headerGap;
+        const int footerHeight = 2 * h - headerExtra;
+        footer = {x, ui.bounds.Bottom() - footerHeight - pad, width - 2 * pad, footerHeight};
         const int buttonWidth = (std::min)(footer.width / 2, ui.Width(BulkActionLabel()) + 21);
-        bulkButton = pair.CanTakeAll() ? Box{x, close.y - 4, buttonWidth, h + 4}
-                                      : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
+        bulkButton = takeAll ? Box{x, close.y, buttonWidth, headerHeight}
+                             : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
         const int cardWidth = (std::min)(width - 2 * pad, (std::max)(300, 13 * h));
         const int cardHeight = (pair.shop ? 6 : 5) * h + 30;
         card = {(screen->psizex - cardWidth) / 2, (screen->psizey - cardHeight) / 2, cardWidth, cardHeight};
@@ -593,12 +601,12 @@ public:
         }
         if (pair.shop) ui.Text(left + footer.width / 2, top, ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left - footer.width / 2 - 12, Bright, true);
         ui.DrawCloseButton(close, deal ? std::nullopt : point);
-        ui.Fill({left, top + h, footer.width, 1}, Rule);
+        ui.Fill({left, headerRuleY, footer.width, 1}, Rule);
         for (int i = 0; i < 2; ++i) {
             const auto& side = sides[i];
             const auto title = i == 1 ? ui.Label(L"Вещи героя", "Your items")
                 : pair.shop ? std::string(pair.shop->NpcLeft->name[0].ToChar()) : std::string(pair.other->GetName().ToChar());
-            ui.Text(side.grid.area.x, top + h + 5, title, side.grid.area.width, Bronze);
+            ui.Text(side.grid.area.x, headerRuleY + 5, title, side.grid.area.width, Bronze);
             ui.Fill({side.grid.area.x, side.grid.area.y - 2, side.grid.area.width, 1}, Rule);
             ui.DrawTabs(side.tabs, side.category, side.counts, deal ? std::nullopt : point);
             const int slots = side.grid.columns * side.grid.rows, first = side.firstRow * side.grid.columns;
