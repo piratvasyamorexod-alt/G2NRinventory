@@ -45,6 +45,26 @@ def make_badge(kind, rim, highlight):
     return canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
+def make_coin():
+    canvas = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE))
+    draw = ImageDraw.Draw(canvas)
+
+    def box(left, top, right, bottom):
+        return tuple(round(n * SCALE) for n in (left, top, right, bottom))
+
+    for y in (17, 12, 7):
+        draw.ellipse(box(3, y + 3, 28, y + 13), fill="#623b18")
+        draw.rectangle(box(3, y + 4, 28, y + 8), fill="#965e24")
+        draw.ellipse(box(3, y + 2, 28, y + 12), fill="#c28a36")
+        face = box(3, y, 28, y + 9)
+        draw.ellipse(face, fill="#dbac51", outline="#f4cd76", width=SCALE)
+        draw.arc(face, 24, 156, fill="#fff0aa", width=SCALE)
+
+    draw.ellipse(box(10, 9, 20, 12), fill="#c58d37")
+    draw.line((12 * SCALE, 10 * SCALE, 18 * SCALE, 10 * SCALE), fill="#f4ce79", width=SCALE)
+    return canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+
+
 def make_icon(kind):
     # Use a single ink color, including under transparent texels, so the
     # DXT3 color blocks cannot introduce a dark or colored fringe.
@@ -68,11 +88,7 @@ def make_icon(kind):
     def fill(points):
         draw.polygon([(round(x * SCALE), round(y * SCALE)) for x, y in points], fill=255)
 
-    if kind == "COIN":
-        oval(4, 3, 26, 26)
-        stroke([(10, 25), (15, 29), (21, 28), (26, 24), (28, 17), (26, 12)])
-        fill([(15, 8), (20, 14.5), (15, 21), (10, 14.5)])
-    elif kind == "RECENT":
+    if kind == "RECENT":
         oval(4, 4, 28, 28)
         stroke([(16, 10), (16, 16), (21, 13)])
         draw.ellipse(box(24, 4, 28, 8), fill=255)
@@ -170,6 +186,6 @@ if __name__ == "__main__":
         ("UPGRADE", "#708054", "#b7c98e"),
     ):
         write_texture(kind, make_badge(kind, rim, highlight))
-    write_texture("COIN", make_icon("COIN"))
+    write_texture("COIN", make_coin())
     for kind in ("RECENT", "ALL", "WEAPONS", "ARMOR", "AMMO", "MAGIC", "POTIONS", "SUPPLIES", "DOCUMENTS", "OTHER", "SALE"):
         write_texture(f"TAB_{kind}", make_icon(kind))
