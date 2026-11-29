@@ -122,6 +122,15 @@ int main() {
             assert(bar.Hit(cell.x, cell.y) == i && bar.Hit(cell.Right() - 1, cell.Bottom() - 1) == i);
             assert(bar.Hit(cell.Right(), cell.y) == -1);
         }
+
+        const int padding = std::clamp(viewport.height / 80, 8, 16);
+        const auto help = PlaceHelpCard(viewport.width, viewport.height, padding, 24, 16);
+        assert(help.frame.x >= padding && help.frame.Right() <= viewport.width - padding);
+        assert(help.frame.y >= padding && help.frame.Bottom() + padding <= bar.bounds.y);
+        assert(help.close.Right() == help.frame.Right() - padding && help.close.Bottom() < help.body.y);
+        assert(help.body.Bottom() < help.version.y && help.version.Bottom() + padding == help.frame.Bottom());
+        assert(help.body.height == help.rows * 24 && help.rows > 0);
+        assert(viewport.height == 360 ? help.rows < 16 : help.rows == 16);
     }
     PointerMotion shortClick(100, 100);
     shortClick.Extend(102, 96);

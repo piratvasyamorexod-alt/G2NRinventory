@@ -45,6 +45,28 @@ inline HotbarLayout PlaceHotbar(int width, int height) {
     return {{(width - barWidth) / 2, height - bottomMargin - barHeight, barWidth, barHeight}, size, gap, inset};
 }
 
+struct HelpCard {
+    Box frame, close, body, version;
+    int rows;
+};
+
+inline int HelpCardWidth(int screenWidth, int padding) {
+    return (std::min)(620, screenWidth - 2 * padding);
+}
+
+inline HelpCard PlaceHelpCard(int screenWidth, int screenHeight, int padding, int lineHeight, int lineCount) {
+    const int bottom = PlaceHotbar(screenWidth, screenHeight).bounds.y;
+    const int width = HelpCardWidth(screenWidth, padding);
+    const int rows = std::clamp((bottom - 6 * padding) / lineHeight - 2, 0, lineCount);
+    const int height = 4 * padding + (rows + 2) * lineHeight;
+    const Box frame{(screenWidth - width) / 2, (bottom - height) / 2, width, height};
+    const int innerWidth = width - 2 * padding;
+    const Box close{frame.Right() - padding - lineHeight, frame.y + padding, lineHeight, lineHeight};
+    const Box body{frame.x + padding, close.Bottom() + padding, innerWidth, rows * lineHeight};
+    const Box version{body.x, body.Bottom() + padding, innerWidth, lineHeight};
+    return {frame, close, body, version, rows};
+}
+
 class PointerMotion {
     int originX, originY;
     int distanceX = 0, distanceY = 0;

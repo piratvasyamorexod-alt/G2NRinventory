@@ -201,7 +201,7 @@ class InventoryPanel {
     zCView equippedMarker{0, 0, 8, 8};
     zCView upgradeMarker{0, 0, 8, 8};
     std::array<zCView, CategoryCount> tabIcons;
-    Box bounds, close, listBar;
+    Box bounds, close, listBar, helpClose;
     InventoryLayout::FittedTabs tabs;
     Grid grid;
     std::vector<Entry> entries;
@@ -216,6 +216,8 @@ class InventoryPanel {
     oCItem* tooltipItem = nullptr;
     int tooltipInstance = -1, tooltipTop = 0, tooltipMaxTop = 0;
     bool useSelection = false, cyrillic = true;
+    bool helpOpen = false;
+    int helpTop = 0, helpLast = 0;
 
     struct QuantityEdit {
         oCItem* item;
@@ -352,6 +354,13 @@ class InventoryPanel {
     }
 
     int Width(const std::string& text) { return panel.GetFont()->GetFontX(zSTRING(text.c_str())); }
+
+    std::string HelpLabel() const { return Label(L"F1 - Помощь", "F1 - Help"); }
+
+    Box HelpButton(const std::string& label) {
+        return {bounds.x + inset, bounds.Bottom() - inset - lineHeight,
+                (std::min)(Width(label) + 12, bounds.width - 2 * inset), lineHeight};
+    }
 
     void DrawText(zCView& view, int x, int y, std::string text, int width, unsigned long ink, bool right = false) {
         if (text.empty() || width <= 0) return;
@@ -696,6 +705,70 @@ class InventoryPanel {
     }
 
 public:
+    bool IsHelpOpen() const { return helpOpen; }
+
+    void ToggleHelp() {
+        helpOpen = !helpOpen;
+        helpClose = {};
+        helpTop = helpLast = 0;
+    }
+
+    void ScrollHelp(int lines) { helpTop = std::clamp(helpTop + lines, 0, helpLast); }
+
+    void DrawHelp(std::optional<POINT> point) {
+        if (!helpOpen) return;
+        const int padding = std::clamp(screen->psizey / 80, 8, 16);
+        constexpr int scrollWidth = 9;
+        const int textWidth = InventoryLayout::HelpCardWidth(screen->psizex, padding) - 2 * padding - scrollWidth;
+        std::vector<Line> lines;
+        const auto add = [&](const wchar_t* ru, const char* en) {
+            auto text = Label(ru, en);
+            if (cyrillic) Normalize(text);
+            Wrap(lines, text, textWidth, Paper);
+        };
+        add(L"ЛКМ или Enter - использовать. Наведение - свойства предмета.",
+            "Click or Enter to use. Hover to see item details.");
+        add(L"Колесо листает вещи. Shift + колесо листает длинную подсказку.",
+            "Wheel scrolls items. Shift + wheel scrolls long tooltips.");
+        add(L"Щелчок по вкладке или Tab меняет категорию. Стрелки выбирают предмет.",
+            "Click a tab or press Tab to change category. Arrows select an item.");
+        add(L"Shift + ЛКМ откладывает вещь на продажу или возвращает её из вкладки «На продажу».",
+            "Shift + click sets items aside for sale or returns them from the For sale tab.");
+        add(L"Перетащите предмет на слот F1-F10. ПКМ очищает слот. В игре F1-F10 используют предмет.",
+            "Drag an item to an F1-F10 slot. Right-click to clear it. In game, F1-F10 use the item.");
+        add(L"ЛКМ по доспеху открывает выбор брони и внешнего вида. Упаковку можно открыть одну или все сразу.",
+            "Click armor to choose its stats or appearance. Open one loot package or the whole stack.");
+        add(L"В сундуке или при обыске кнопка «Взять всё» собирает добычу.",
+            "Use Take all in a chest or loot window to collect all items.");
+
+        const auto card = InventoryLayout::PlaceHelpCard(screen->psizex, screen->psizey, padding, lineHeight,
+            static_cast<int>(lines.size()));
+        helpClose = card.close;
+        helpLast = static_cast<int>(lines.size()) - card.rows;
+        helpTop = std::clamp(helpTop, 0, helpLast);
+        Place(tooltipText, card.frame);
+        tooltipText.ClrPrintwin();
+        const auto alpha = zrenderer->GetAlphaBlendSource();
+        zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        Fill(card.frame, 0xFF202318);
+        Frame(card.frame, Bronze);
+        DrawCloseButton(helpClose, point);
+        Fill({card.body.x, card.version.y - padding / 2, card.version.width, 1}, Rule);
+        ScrollBar({card.body.Right() - scrollWidth, card.body.y, scrollWidth, card.body.height},
+            card.rows, static_cast<int>(lines.size()), helpTop);
+        zrenderer->SetAlphaBlendSource(alpha);
+
+        DrawText(tooltipText, card.body.x, helpClose.y, Label(L"Помощь по инвентарю", "Inventory help"),
+            helpClose.x - card.body.x - padding, Bright);
+        for (int row = 0; row < card.rows; ++row) {
+            const auto& line = lines[helpTop + row];
+            DrawText(tooltipText, card.body.x, card.body.y + row * lineHeight, line.text, textWidth, line.ink);
+        }
+        DrawText(tooltipText, card.version.x, card.version.y,
+            Label(L"Версия инвентаря ", "Inventory version ") + G2NRI_VERSION, card.version.width, Bronze);
+        tooltipText.DrawItems();
+    }
+
     void DrawCursor(std::optional<POINT> point) {
         if (!point || !cursor.backTex) return;
         CURSORINFO info{};
@@ -729,7 +802,7 @@ public:
     int Amount(int index) const { return Item(index) ? entries[index].quantity : 0; }
 
     oCItem* PressSource(POINT point) const {
-        return itemMenu || quantity || category == Category::Sale ? nullptr : Item(ItemAt(point));
+        return helpOpen || itemMenu || quantity || category == Category::Sale ? nullptr : Item(ItemAt(point));
     }
 
     bool IsPickingQuantity() const { return quantity.has_value(); }
@@ -873,6 +946,10 @@ public:
     }
 
     void Scroll(POINT p, int wheel) {
+        if (helpOpen) {
+            ScrollHelp(-3 * wheel);
+            return;
+        }
         if (itemMenu || quantity || !wheel || !bounds.Hit(p.x, p.y)) return;
         if (tooltipMaxTop > 0 && (GetKeyState(VK_SHIFT) & 0x8000)) {
             auto* item = Item(ItemAt(p));
@@ -901,6 +978,10 @@ public:
     }
 
     Command Click(POINT p, bool shift, oCNpcInventory& inv) {
+        if (helpOpen) {
+            if (helpClose.Hit(p.x, p.y)) ToggleHelp();
+            return Command::None;
+        }
         if (itemMenu) return ClickItemMenu(p);
         if (quantity) {
             const auto [card, number, slider, confirm, cancel] = QuantityLayout();
@@ -917,6 +998,11 @@ public:
             return Command::None;
         }
         if (close.Hit(p.x, p.y)) return Command::Close;
+        if (HelpButton(HelpLabel()).Hit(p.x, p.y)) {
+            ToggleHelp();
+            inv.SetHandleEventTop();
+            return Command::None;
+        }
         if (const auto tab = tabs.Hit(p.x, p.y)) {
             ChangeCategory(static_cast<int>(*tab) - static_cast<int>(category), inv);
             return Command::None;
@@ -953,6 +1039,7 @@ public:
     void Draw(oCNpcInventory& inv, std::optional<POINT> point, bool dragging) {
         Layout();
         Refresh(inv);
+        if (helpOpen) point.reset();
         textView.ClrPrintwin();
         const int hover = point ? ItemAt(*point) : -1;
         const auto previousAlpha = zrenderer->GetAlphaBlendSource();
@@ -978,12 +1065,13 @@ public:
             }
         }
         ScrollBar(listBar, grid.rows, (static_cast<int>(entries.size()) + grid.columns - 1) / grid.columns, firstRow);
-        const int footer = bounds.Bottom() - inset - lineHeight;
-        Fill({left, footer - 5, bounds.width - 2 * inset, 1}, Rule);
-        const auto footerLabel = category == Category::Sale
-            ? Label(L"Shift + ЛКМ  Вернуть", "Shift + click  Return to inventory")
-            : Label(L"ЛКМ  Использовать    Shift + ЛКМ  Отложить", "Click  Use    Shift + click  Set aside");
-        Text(left, footer, footerLabel, bounds.width - 2 * inset, Bronze);
+        const auto helpLabel = HelpLabel();
+        const auto helpButton = HelpButton(helpLabel);
+        const bool helpHover = !itemMenu && !quantity && !dragging && point && helpButton.Hit(point->x, point->y);
+        Fill({left, helpButton.y - 5, bounds.width - 2 * inset, 1}, Rule);
+        if (helpHover) Fill(helpButton, 0xFF35351F);
+        Frame(helpButton, helpHover ? Bright : Rule);
+        Text(helpButton.x + 6, helpButton.y, helpLabel, helpButton.width - 12, helpHover ? Bright : Bronze);
         zrenderer->SetAlphaBlendSource(previousAlpha);
 
         oCItem::SetLightingSwell(FALSE);
@@ -1007,6 +1095,7 @@ public:
         }
         zrenderer->SetAlphaBlendSource(previousAlpha);
         textView.DrawItems();
+        if (helpOpen) return;
         if (itemMenu) DrawItemMenu(point);
         else if (quantity) DrawQuantity(point);
         else if (dragging || (point && DrawTabTooltip(tabs, *point))) DrawTooltip(nullptr, 0, std::nullopt);
@@ -1116,6 +1205,12 @@ public:
 
     bool IsDragging() const { return pressedItem && pressedItem->dragging; }
 
+    void ToggleHelp() {
+        pressedItem.reset();
+        panel.DragQuantity(std::nullopt, false);
+        panel.ToggleHelp();
+    }
+
     oCItem* DraggedItem(oCNpcInventory& inv) const {
         if (!IsDragging()) return nullptr;
         for (auto* node = inv.inventory.GetNextInList(); node; node = node->GetNextInList()) {
@@ -1149,6 +1244,10 @@ public:
         const auto input = events.Take();
         if (const auto right = ClickPoint(input.rightClick, VK_RBUTTON, rightHeld)) {
             if (std::exchange(pressedItem, std::nullopt)) return Command::None;
+            if (panel.IsHelpOpen()) {
+                panel.ToggleHelp();
+                return Command::None;
+            }
             if (panel.IsItemMenuOpen()) {
                 panel.CancelItemMenu();
                 return Command::None;
@@ -1391,10 +1490,28 @@ void PumpPackageOpening(oCNpcInventory& inv) {
     }
 }
 
+void InventoryHelpKey(oCNpcInventory& inv) {
+    if (!session->HasFocus()) return;
+    const bool held = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+    if (std::exchange(functionHeld[0], held)) return;
+    session->ToggleHelp();
+    if (session->panel.IsHelpOpen()) inv.SetHandleEventTop();
+}
+
 int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
     if (IsLootInput(inv)) return HandleLootKey(key);
     if (!session || session->trade.Pair().other || !PersonalInventory(inv) || !zinput) return KeyHook(inv, edx, key);
     auto& panel = session->panel;
+    if (key == KEY_F1) {
+        InventoryHelpKey(*inv);
+        return TRUE;
+    }
+    if (panel.IsHelpOpen()) {
+        const auto logical = zinput->GetFirstBindedLogicalKey(key);
+        if (key == KEY_ESCAPE || logical == zLOGICKEY_INVENTORY) panel.ToggleHelp();
+        else if (key == KEY_UP || key == KEY_DOWN) panel.ScrollHelp(key == KEY_UP ? -1 : 1);
+        return TRUE;
+    }
     if (panel.IsItemMenuOpen()) {
         if (key == KEY_ESCAPE || zinput->GetFirstBindedLogicalKey(key) == zLOGICKEY_INVENTORY) panel.CancelItemMenu();
         return TRUE;
@@ -1464,7 +1581,9 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
         session->panel.Draw(inv, point, session->IsDragging());
         // The renderer can wrap and batch the native container pass. Draw the
         // editable bar here so its previews stay in the same pass as the grid.
-        GetHotbar().Draw(inv, true, point, session->DraggedItem(inv));
+        const bool helpOpen = session->panel.IsHelpOpen();
+        GetHotbar().Draw(inv, true, helpOpen ? std::nullopt : point, session->DraggedItem(inv));
+        if (helpOpen) session->panel.DrawHelp(point);
         session->panel.DrawCursor(point);
     } else {
         DrawHook(container, edx);
@@ -1487,6 +1606,11 @@ auto HotbarKeyHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::HandleEvent), &HotbarKey, Union::HookType::Hook_Detours);
 
 int __fastcall HotbarKey(oCGame* game, void* edx, int key) {
+    if (key == KEY_F1 && InventoryAvailable() && game == ogame && session && player
+        && !session->trade.Pair().other && PersonalInventory(&player->inventory2)) {
+        InventoryHelpKey(player->inventory2);
+        return TRUE;
+    }
     if (!InventoryAvailable() || key < KEY_F1 || key > KEY_F10 || game != ogame || history.Hotbar()[key - KEY_F1] < 0
         || ((GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT)) & 0x8000)
         || !InventoryMouse::HasFocus(hWndApp) || !HotbarInWorld()) return HotbarKeyHook(game, edx, key);

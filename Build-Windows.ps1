@@ -6,6 +6,7 @@ $template = Join-Path $Workspace "union-plugin-template"
 $templateCommit = "42a8a0cb61a5390696cdbcfe1a918c9e1b25b6f8"
 $build = Join-Path $Workspace "compiled"
 $release = Join-Path $root "release"
+$pluginVersion = "0.1.48.0"
 New-Item -ItemType Directory -Force -Path $Workspace, $release | Out-Null
 function Check($msg) { if ($LASTEXITCODE -ne 0) { throw "$msg (code $LASTEXITCODE)" } }
 if (!(Test-Path (Join-Path $template ".git"))) {
@@ -40,12 +41,12 @@ foreach ($texture in @(
 $cmake = Join-Path $template "CMakeLists.txt"
 $body = [IO.File]::ReadAllText($cmake)
 $body = $body.Replace("project(UnionPlugin", "project(G2NRinventory")
-$body = $body.Replace('VERSION ${PROJECT_VERSION}', 'VERSION 0.1.47.0')
 if ($body -notmatch "project\(G2NRinventory") { throw "Upstream CMake file changed" }
 $body += "`r`ntarget_sources(G2NRinventory PRIVATE src/inventory_cursor.rc)`r`n"
 $body += 'target_compile_options(G2NRinventory PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")' + "`r`n"
+$body += 'target_compile_definitions(G2NRinventory PRIVATE G2NRI_VERSION="${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}")' + "`r`n"
 [IO.File]::WriteAllText($cmake, $body)
-cmake -S $template -B $build -G "Visual Studio 17 2022" -A Win32 -DGOTHIC_API_G2A=ON
+cmake -S $template -B $build -G "Visual Studio 17 2022" -A Win32 -DGOTHIC_API_G2A=ON "-DPROJECT_VERSION=$pluginVersion"
 Check "CMake configure failed"
 cmake --build $build --config Release --parallel 2
 Check "C++ or VDF build failed"
