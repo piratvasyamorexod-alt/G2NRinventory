@@ -20,6 +20,27 @@ struct Box {
     bool Hit(int px, int py) const { return x <= px && px < Right() && y <= py && py < Bottom(); }
 };
 
+struct PairHeader {
+    Box close, takeAll;
+    int ruleY, extraHeight;
+};
+
+inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, std::optional<int> takeAllWidth) {
+    const int topInset = padding + (takeAllWidth ? (std::max)(6, padding / 2) : 0);
+    const int height = lineHeight + (takeAllWidth ? 4 : 0);
+    const int gap = takeAllWidth ? (std::max)(4, padding / 2) : 0;
+    const int closeWidth = lineHeight + 8;
+    const Box close{panel.Right() - padding - closeWidth, panel.y + topInset, closeWidth, height};
+    Box takeAll;
+    if (takeAllWidth) {
+        // The panel texture stretches with the window, including its cut corner.
+        const int left = panel.x + (std::max)(2 * padding, (panel.width + 31) / 32);
+        const int width = std::clamp(*takeAllWidth, 0, (std::max)(0, close.x - padding - left));
+        takeAll = {left, close.y, width, height};
+    }
+    return {close, takeAll, close.Bottom() + gap, topInset - padding + height - lineHeight + gap};
+}
+
 struct HotbarLayout {
     Box bounds;
     int cellSize, gap, inset;

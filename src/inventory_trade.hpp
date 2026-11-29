@@ -340,9 +340,6 @@ public:
         const int gap = std::clamp(screen->psizey / 360, 2, 5);
         const int pad = std::clamp(screen->psizey / 80, 8, 20);
         const bool takeAll = pair.CanTakeAll();
-        const int headerHeight = h + (takeAll ? 4 : 0);
-        const int headerGap = takeAll ? (std::max)(4, pad / 2) : 0;
-        const int headerExtra = headerHeight - h + headerGap;
         const int target = std::clamp(screen->psizey / 15, 40, 108);
         const int preferredPane = 13 * (target + gap) / 2;
         const int width = (std::min)(screen->psizex * 94 / 100, 2 * preferredPane + 5 * pad);
@@ -357,7 +354,13 @@ public:
         Place(ui.panel, ui.bounds);
         Place(ui.textView, ui.bounds);
         const int x = ui.bounds.x + pad;
-        const int tabsTop = ui.bounds.y + 2 * h + 2 * pad + headerExtra;
+        const int contentWidth = width - 2 * pad;
+        const int buttonWidth = (std::min)(contentWidth / 2, ui.Width(BulkActionLabel()) + 21);
+        const auto header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h,
+            takeAll ? std::optional<int>{buttonWidth} : std::nullopt);
+        close = header.close;
+        headerRuleY = header.ruleY;
+        const int tabsTop = ui.bounds.y + 2 * h + 2 * pad + header.extraHeight;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
             grid.area.y = tabsTop + tabsHeight + gap;
@@ -366,13 +369,9 @@ public:
             sides[i].firstRow = std::clamp(sides[i].firstRow, 0, grid.LastRow(static_cast<int>(sides[i].items.size())));
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
         }
-        const int closeWidth = h + 8;
-        close = {ui.bounds.Right() - pad - closeWidth, ui.bounds.y + pad, closeWidth, headerHeight};
-        headerRuleY = close.Bottom() + headerGap;
-        const int footerHeight = 2 * h - headerExtra;
-        footer = {x, ui.bounds.Bottom() - footerHeight - pad, width - 2 * pad, footerHeight};
-        const int buttonWidth = (std::min)(footer.width / 2, ui.Width(BulkActionLabel()) + 21);
-        bulkButton = takeAll ? Box{x, close.y, buttonWidth, headerHeight}
+        const int footerHeight = 2 * h - header.extraHeight;
+        footer = {x, ui.bounds.Bottom() - footerHeight - pad, contentWidth, footerHeight};
+        bulkButton = takeAll ? header.takeAll
                              : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
         const int cardWidth = (std::min)(width - 2 * pad, (std::max)(300, 13 * h));
         const int cardHeight = (pair.shop ? 6 : 5) * h + 30;
