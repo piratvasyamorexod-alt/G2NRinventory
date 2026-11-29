@@ -1,4 +1,4 @@
-"""Draw the inventory marks and tabs in Gothic's DXT3 texture format."""
+"""Draw the inventory badges and icons in Gothic's DXT3 texture format."""
 
 from io import BytesIO
 from pathlib import Path
@@ -45,7 +45,7 @@ def make_badge(kind, rim, highlight):
     return canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
-def make_tab(kind):
+def make_icon(kind):
     # Use a single ink color, including under transparent texels, so the
     # DXT3 color blocks cannot introduce a dark or colored fringe.
     mask = Image.new("L", (SIZE * SCALE, SIZE * SCALE))
@@ -68,7 +68,11 @@ def make_tab(kind):
     def fill(points):
         draw.polygon([(round(x * SCALE), round(y * SCALE)) for x, y in points], fill=255)
 
-    if kind == "RECENT":
+    if kind == "COIN":
+        oval(4, 3, 26, 26)
+        stroke([(10, 25), (15, 29), (21, 28), (26, 24), (28, 17), (26, 12)])
+        fill([(15, 8), (20, 14.5), (15, 21), (10, 14.5)])
+    elif kind == "RECENT":
         oval(4, 4, 28, 28)
         stroke([(16, 10), (16, 16), (21, 13)])
         draw.ellipse(box(24, 4, 28, 8), fill=255)
@@ -166,5 +170,6 @@ if __name__ == "__main__":
         ("UPGRADE", "#708054", "#b7c98e"),
     ):
         write_texture(kind, make_badge(kind, rim, highlight))
+    write_texture("COIN", make_icon("COIN"))
     for kind in ("RECENT", "ALL", "WEAPONS", "ARMOR", "AMMO", "MAGIC", "POTIONS", "SUPPLIES", "DOCUMENTS", "OTHER", "SALE"):
-        write_texture(f"TAB_{kind}", make_tab(kind))
+        write_texture(f"TAB_{kind}", make_icon(kind))

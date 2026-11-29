@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -12,6 +13,16 @@ namespace InventoryLayout {
 
 inline constexpr int HotbarSlots = 10;
 enum class Category { Recent, All, Weapons, Armor, Ammo, Magic, Potions, Supplies, Documents, Other, Sale, Count };
+
+inline std::string FormatGold(std::int64_t amount) {
+    auto digits = std::to_string(amount);
+    const std::size_t firstDigit = amount < 0 ? 1 : 0;
+    for (auto end = digits.size(); end > firstDigit + 3;) {
+        end -= 3;
+        digits.insert(end, 1, ' ');
+    }
+    return digits;
+}
 
 struct Box {
     int x = 0, y = 0, width = 0, height = 0;

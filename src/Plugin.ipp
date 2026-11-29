@@ -233,6 +233,7 @@ class InventoryPanel {
     zCView solid{0, 0, 8, 8};
     zCView preview{0, 0, 8, 8};
     zCView cursor{0, 0, 8, 8};
+    zCView goldIcon{0, 0, 8, 8};
     zCView lockedMarker{0, 0, 8, 8};
     zCView unreadMarker{0, 0, 8, 8};
     zCView equippedMarker{0, 0, 8, 8};
@@ -847,6 +848,7 @@ public:
         InitSprite(panel, "G2NRI_PANEL.TGA", 248);
         InitSprite(solid, "G2NRI_SOLID.TGA");
         InitSprite(cursor, "G2NRI_CURSOR.TGA");
+        InitSprite(goldIcon, "G2NRI_COIN.TGA");
         InitSprite(lockedMarker, "G2NRI_LOCKED.TGA");
         InitSprite(unreadMarker, "G2NRI_UNREAD.TGA");
         InitSprite(equippedMarker, "G2NRI_EQUIPPED.TGA");
@@ -1107,8 +1109,12 @@ public:
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         panel.Blit();
         const int left = bounds.x + inset;
-        Text(left, close.y, Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left, Bright);
+        const int coinSize = std::clamp(lineHeight - 4, 14, 24);
+        DrawMarker(goldIcon, left, close.y + (close.height - coinSize) / 2, coinSize);
+        const int amountX = left + coinSize + 6;
+        Text(amountX, close.y, InventoryLayout::FormatGold(wallet), close.x - amountX, Bright);
         DrawCloseButton(close, point);
+        Fill({left, close.Bottom() + 1, bounds.width - 2 * inset, 1}, Rule);
         DrawTabs(tabs, category, counts, itemMenu || quantity || dragging ? std::nullopt : point);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
         const int first = firstRow * grid.columns, slots = grid.columns * grid.rows;

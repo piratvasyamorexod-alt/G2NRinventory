@@ -10,6 +10,14 @@
 using namespace InventoryLayout;
 
 int main() {
+    assert(FormatGold(0) == "0");
+    assert(FormatGold(999) == "999");
+    assert(FormatGold(1000) == "1 000");
+    assert(FormatGold(4467) == "4 467");
+    assert(FormatGold(1234567) == "1 234 567");
+    assert(FormatGold(std::numeric_limits<std::int64_t>::max()) == "9 223 372 036 854 775 807");
+    assert(FormatGold(std::numeric_limits<std::int64_t>::min()) == "-9 223 372 036 854 775 808");
+
     std::vector<Entry> entries{
         {0, Category::Weapons, 30}, {1, Category::Armor, 999}, {2, Category::Weapons, 70},
         {3, Category::Weapons, 20}, {4, Category::Weapons, 70}, {5, Category::Supplies, 0},

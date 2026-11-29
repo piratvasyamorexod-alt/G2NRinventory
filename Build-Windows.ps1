@@ -6,7 +6,7 @@ $template = Join-Path $Workspace "union-plugin-template"
 $templateCommit = "42a8a0cb61a5390696cdbcfe1a918c9e1b25b6f8"
 $build = Join-Path $Workspace "compiled"
 $release = Join-Path $root "release"
-$pluginVersion = "0.1.54.0"
+$pluginVersion = "0.1.55.0"
 New-Item -ItemType Directory -Force -Path $Workspace, $release | Out-Null
 function Check($msg) { if ($LASTEXITCODE -ne 0) { throw "$msg (code $LASTEXITCODE)" } }
 if (!(Test-Path (Join-Path $template ".git"))) {
@@ -29,7 +29,7 @@ foreach ($source in $sources) {
 $textureDir = Join-Path $template "vdf/_Work/Data/Textures/_Compiled"
 New-Item -ItemType Directory -Force -Path $textureDir | Out-Null
 foreach ($texture in @(
-  "G2NRI_PANEL-C.TEX", "G2NRI_SOLID-C.TEX", "G2NRI_CURSOR-C.TEX",
+  "G2NRI_PANEL-C.TEX", "G2NRI_SOLID-C.TEX", "G2NRI_CURSOR-C.TEX", "G2NRI_COIN-C.TEX",
   "G2NRI_LOCKED-C.TEX", "G2NRI_UNREAD-C.TEX", "G2NRI_EQUIPPED-C.TEX",
   "G2NRI_UPGRADE-C.TEX",
   "G2NRI_TAB_RECENT-C.TEX", "G2NRI_TAB_ALL-C.TEX", "G2NRI_TAB_WEAPONS-C.TEX", "G2NRI_TAB_ARMOR-C.TEX",
