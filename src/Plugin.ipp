@@ -609,20 +609,7 @@ class InventoryPanel {
             const auto protection = item.protection[i];
             const auto delta = worn ? static_cast<std::int64_t>(protection) - worn->protection[i] : 0;
             if (!protection && !delta) continue;
-            if (!std::exchange(hasProtection, true)) {
-                auto heading = Label(L"Защита", "Protection");
-                if (worn) {
-                    switch (InventoryTrade::CompareProtection(item.protection, worn->protection)) {
-                    case InventoryTrade::ProtectionOrder::Higher:
-                        heading += Label(L" (выше по сумме)", " (higher total)"); break;
-                    case InventoryTrade::ProtectionOrder::Lower:
-                        heading += Label(L" (ниже по сумме)", " (lower total)"); break;
-                    case InventoryTrade::ProtectionOrder::Equal:
-                        heading += Label(L" (сумма равна)", " (equal total)"); break;
-                    }
-                }
-                lines.push_back({std::move(heading), Bronze});
-            }
+            if (!std::exchange(hasProtection, true)) lines.push_back({Label(L"Защита", "Protection"), Bronze});
             auto line = Label(DamageLabels[i].ru, DamageLabels[i].en) + "  " + std::to_string(protection);
             if (delta != 0) {
                 line += delta > 0 ? " (+" : " (";

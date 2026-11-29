@@ -356,11 +356,11 @@ public:
         const int x = ui.bounds.x + pad;
         const int contentWidth = width - 2 * pad;
         const int buttonWidth = (std::min)(contentWidth / 2, ui.Width(BulkActionLabel()) + 21);
-        const auto header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h,
+        const auto header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h, grid.area.width,
             takeAll ? std::optional<int>{buttonWidth} : std::nullopt);
         close = header.close;
         headerRuleY = header.ruleY;
-        const int tabsTop = ui.bounds.y + 2 * h + 2 * pad + header.extraHeight;
+        const int tabsTop = header.tabsTop;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
             grid.area.y = tabsTop + tabsHeight + gap;
@@ -592,21 +592,24 @@ public:
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         ui.panel.Blit();
         const int left = footer.x, top = close.y, h = ui.lineHeight;
-        if (pair.CanTakeAll()) {
-            const bool enabled = !deal && sides[0].counts[static_cast<int>(Category::All)] > 0;
-            Control(bulkButton, BulkActionLabel(), deal ? std::nullopt : point, enabled);
-        } else {
+        const bool takeAll = pair.CanTakeAll();
+        if (!takeAll) {
             const auto heading = pair.shop ? ui.Label(L"ТОРГОВЛЯ", "TRADE") : ui.Label(L"КРАЖА", "STEAL");
             ui.Text(left, top, heading, footer.width / 2, Bronze);
         }
         if (pair.shop) ui.Text(left + footer.width / 2, top, ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left - footer.width / 2 - 12, Bright, true);
         ui.DrawCloseButton(close, deal ? std::nullopt : point);
         ui.Fill({left, headerRuleY, footer.width, 1}, Rule);
+        if (takeAll) {
+            const bool enabled = !deal && sides[0].counts[static_cast<int>(Category::All)] > 0;
+            Control(bulkButton, BulkActionLabel(), deal ? std::nullopt : point, enabled);
+        }
         for (int i = 0; i < 2; ++i) {
             const auto& side = sides[i];
             const auto title = i == 1 ? ui.Label(L"Вещи героя", "Your items")
                 : pair.shop ? std::string(pair.shop->NpcLeft->name[0].ToChar()) : std::string(pair.other->GetName().ToChar());
-            ui.Text(side.grid.area.x, headerRuleY + 5, title, side.grid.area.width, Bronze);
+            const int titleWidth = i == 0 && takeAll ? bulkButton.x - side.grid.area.x - 8 : side.grid.area.width;
+            ui.Text(side.grid.area.x, headerRuleY + 5, title, titleWidth, Bronze);
             ui.Fill({side.grid.area.x, side.grid.area.y - 2, side.grid.area.width, 1}, Rule);
             ui.DrawTabs(side.tabs, side.category, side.counts, deal ? std::nullopt : point);
             const int slots = side.grid.columns * side.grid.rows, first = side.firstRow * side.grid.columns;

@@ -22,23 +22,26 @@ struct Box {
 
 struct PairHeader {
     Box close, takeAll;
-    int ruleY, extraHeight;
+    int ruleY, tabsTop, extraHeight;
 };
 
-inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, std::optional<int> takeAllWidth) {
+inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, int leftGridWidth,
+                                  std::optional<int> takeAllWidth) {
     const int topInset = padding + (takeAllWidth ? (std::max)(6, padding / 2) : 0);
     const int height = lineHeight + (takeAllWidth ? 4 : 0);
     const int gap = takeAllWidth ? (std::max)(4, padding / 2) : 0;
     const int closeWidth = lineHeight + 8;
     const Box close{panel.Right() - padding - closeWidth, panel.y + topInset, closeWidth, height};
+    const int ruleY = close.Bottom() + gap;
+    const int tabsTop = ruleY + lineHeight + padding;
     Box takeAll;
     if (takeAllWidth) {
-        // The panel texture stretches with the window, including its cut corner.
-        const int left = panel.x + (std::max)(2 * padding, (panel.width + 31) / 32);
-        const int width = std::clamp(*takeAllWidth, 0, (std::max)(0, close.x - padding - left));
-        takeAll = {left, close.y, width, height};
+        const int width = (std::min)(*takeAllWidth, leftGridWidth);
+        const int left = panel.x + padding + (leftGridWidth - width) / 2;
+        const int top = ruleY + 1 + (tabsTop - ruleY - 1 - height) / 2;
+        takeAll = {left, top, width, height};
     }
-    return {close, takeAll, close.Bottom() + gap, topInset - padding + height - lineHeight + gap};
+    return {close, takeAll, ruleY, tabsTop, topInset - padding + height - lineHeight + gap};
 }
 
 struct HotbarLayout {

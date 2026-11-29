@@ -115,29 +115,29 @@ int main() {
 
     for (const auto bounds : {Box{14, 61, 452, 238}, Box{442, 162, 1036, 756}, Box{1150, 270, 1549, 1620}}) {
         const int padding = bounds.width < 500 ? 8 : bounds.width < 1100 ? 13 : 20;
+        const int leftGridWidth = (bounds.width - 5 * padding) / 2 - 4;
         for (const int line : {16, 28, 36}) {
-            const auto normal = PlacePairHeader(bounds, padding, line, std::nullopt);
+            const auto normal = PlacePairHeader(bounds, padding, line, leftGridWidth, std::nullopt);
             assert(normal.close.y == bounds.y + padding && normal.ruleY == normal.close.Bottom());
             assert(normal.extraHeight == 0 && normal.takeAll.width == 0);
 
-            const auto loot = PlacePairHeader(bounds, padding, line, 139);
+            const auto loot = PlacePairHeader(bounds, padding, line, leftGridWidth, 139);
             const auto button = loot.takeAll;
             assert(button.width == 139 && button.height == line + 4);
-            assert(button.x >= bounds.x + 2 * padding);
-            assert((button.x - bounds.x) * 32 >= bounds.width);
-            assert(button.y >= bounds.y + padding + 6 && loot.close.y == button.y);
-            assert(button.Right() + padding <= loot.close.x);
-            assert(loot.ruleY - button.Bottom() >= 4);
+            const int gridCenterTwice = 2 * (bounds.x + padding) + leftGridWidth;
+            assert(std::abs(2 * button.x + button.width - gridCenterTwice) <= 1);
+            assert(loot.close.Bottom() < loot.ruleY && loot.ruleY < button.y);
+            assert(button.Bottom() < loot.tabsTop);
             assert(loot.extraHeight == loot.ruleY - normal.ruleY);
-            const int tabsTop = bounds.y + 2 * (line + padding) + loot.extraHeight;
-            assert(loot.ruleY + 5 + line <= tabsTop);
+            assert(loot.tabsTop == bounds.y + 2 * (line + padding) + loot.extraHeight);
+            assert(loot.ruleY + 5 + line <= loot.tabsTop);
             const int footerTop = bounds.Bottom() - 2 * line - padding + loot.extraHeight;
             assert(footerTop + 8 + line <= bounds.Bottom());
             assert(button.Hit(button.x, button.y) && !button.Hit(button.x, button.y - 1));
         }
     }
-    const auto screenshotLoot = PlacePairHeader({442, 162, 1036, 756}, 13, 28, 139);
-    assert(screenshotLoot.takeAll.x == 475 && screenshotLoot.takeAll.y == 181);
+    const auto screenshotLoot = PlacePairHeader({440, 158, 1039, 764}, 13, 28, 483, 139);
+    assert(screenshotLoot.takeAll.x == 625 && screenshotLoot.takeAll.y == 220);
 
     for (const auto viewport : {Box{0, 0, 480, 360}, Box{0, 0, 1920, 1080}, Box{0, 0, 3840, 2160}}) {
         const auto bar = PlaceHotbar(viewport.width, viewport.height);
