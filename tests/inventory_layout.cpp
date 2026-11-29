@@ -123,7 +123,7 @@ int main() {
             const auto normal = PlacePairHeader(bounds, padding, line, leftGridWidth, std::nullopt);
             assert(normal.close.y == bounds.y + padding && normal.ruleY == normal.close.Bottom());
             assert(normal.extraHeight == 0 && normal.takeAll.width == 0);
-            assert(normal.Title(rightGrid, line, true, false).y == normal.ruleY + 5);
+            assert(normal.Title(rightGrid, line, true).y == normal.ruleY + 5);
 
             const auto loot = PlacePairHeader(bounds, padding, line, leftGridWidth, 139);
             const auto button = loot.takeAll;
@@ -132,8 +132,8 @@ int main() {
             assert(std::abs(2 * button.x + button.width - gridCenterTwice) <= 1);
             assert(loot.close.Bottom() < loot.ruleY && loot.ruleY < button.y);
             assert(button.Bottom() < loot.tabsTop);
-            const auto lootTitle = loot.Title(leftGrid, line, false, true);
-            const auto heroTitle = loot.Title(rightGrid, line, true, true);
+            const auto lootTitle = loot.Title(leftGrid, line, false);
+            const auto heroTitle = loot.Title(rightGrid, line, true);
             assert(lootTitle.x == leftGrid.x && lootTitle.Right() == leftGrid.Right());
             assert(heroTitle.x == rightGrid.x && heroTitle.Right() <= loot.close.x - 8);
             assert(lootTitle.y == heroTitle.y && lootTitle.y >= loot.close.y);
@@ -144,6 +144,18 @@ int main() {
             const int footerTop = bounds.Bottom() - 2 * line - padding + loot.extraHeight;
             assert(footerTop + 8 + line <= bounds.Bottom());
             assert(button.Hit(button.x, button.y) && !button.Hit(button.x, button.y - 1));
+
+            constexpr int walletReserve = 110;
+            auto trade = PlacePairHeader({bounds.x, 0, bounds.width, 0},
+                padding, line, leftGridWidth, std::nullopt, true);
+            trade.MoveDown(bounds.y);
+            const auto merchant = trade.Title(leftGrid, line, false, walletReserve);
+            const auto player = trade.Title(rightGrid, line, true, walletReserve);
+            assert(merchant.y == trade.close.y && player.y == merchant.y);
+            assert(merchant.width == leftGrid.width && player.width > 0);
+            assert(player.Right() + 8 <= trade.close.x - walletReserve);
+            assert(merchant.Bottom() < trade.ruleY && trade.tabsTop == trade.ruleY + padding);
+            assert(trade.tabsTop == normal.tabsTop + trade.extraHeight && trade.takeAll.width == 0);
         }
     }
     const auto screenshotLoot = PlacePairHeader({440, 158, 1039, 764}, 13, 28, 483, 139);

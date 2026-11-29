@@ -23,24 +23,33 @@ struct Box {
 struct PairHeader {
     Box close, takeAll;
     int ruleY, tabsTop, extraHeight;
+    bool titlesAboveRule;
 
-    Box Title(Box grid, int lineHeight, bool hero, bool loot) const {
-        if (!loot) return {grid.x, ruleY + 5, grid.width, lineHeight};
+    Box Title(Box grid, int lineHeight, bool hero, int walletReserve = 0) const {
+        if (!titlesAboveRule) return {grid.x, ruleY + 5, grid.width, lineHeight};
         const int y = close.y + (close.height - lineHeight) / 2;
-        const int width = hero ? std::clamp(close.x - grid.x - 8, 0, grid.width) : grid.width;
+        const int width = hero ? std::clamp(close.x - grid.x - walletReserve - 8, 0, grid.width) : grid.width;
         return {grid.x, y, width, lineHeight};
+    }
+
+    void MoveDown(int offset) {
+        close.y += offset;
+        takeAll.y += offset;
+        ruleY += offset;
+        tabsTop += offset;
     }
 };
 
 inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, int leftGridWidth,
-                                  std::optional<int> takeAllWidth) {
-    const int topInset = padding + (takeAllWidth ? (std::max)(6, padding / 2) : 0);
+                                  std::optional<int> takeAllWidth, bool trading = false) {
+    const bool titlesAboveRule = takeAllWidth.has_value() || trading;
+    const int topInset = padding + (titlesAboveRule ? (std::max)(6, padding / 2) : 0);
     const int height = lineHeight + (takeAllWidth ? 4 : 0);
-    const int gap = takeAllWidth ? (std::max)(4, padding / 2) : 0;
+    const int gap = titlesAboveRule ? (std::max)(4, padding / 2) : 0;
     const int closeWidth = lineHeight + 8;
     const Box close{panel.Right() - padding - closeWidth, panel.y + topInset, closeWidth, height};
     const int ruleY = close.Bottom() + gap;
-    const int tabsTop = ruleY + lineHeight + padding;
+    const int tabsTop = ruleY + padding + (trading ? 0 : lineHeight);
     Box takeAll;
     if (takeAllWidth) {
         const int width = (std::min)(*takeAllWidth, leftGridWidth);
@@ -48,7 +57,7 @@ inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, int le
         const int top = ruleY + 1 + (tabsTop - ruleY - 1 - height) / 2;
         takeAll = {left, top, width, height};
     }
-    return {close, takeAll, ruleY, tabsTop, topInset - padding + height - lineHeight + gap};
+    return {close, takeAll, ruleY, tabsTop, tabsTop - panel.y - 2 * (lineHeight + padding), titlesAboveRule};
 }
 
 struct HotbarLayout {

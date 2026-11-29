@@ -349,15 +349,17 @@ public:
         const int tabsHeight = (std::max)(sides[0].tabs.height, sides[1].tabs.height);
         const int chrome = 4 * h + 4 * pad + tabsHeight + gap;
         auto grid = InventoryLayout::MakeGrid({0, 0, pane, screen->psizey * 78 / 100 - chrome}, target, gap);
-        const int height = grid.area.height + chrome;
-        ui.bounds = {(screen->psizex - width) / 2, (screen->psizey - height) / 2, width, height};
-        Place(ui.panel, ui.bounds);
-        Place(ui.textView, ui.bounds);
-        const int x = ui.bounds.x + pad;
+        const int panelX = (screen->psizex - width) / 2;
+        const int x = panelX + pad;
         const int contentWidth = width - 2 * pad;
         const int buttonWidth = (std::min)(contentWidth / 2, ui.Width(BulkActionLabel()) + 21);
-        header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h, grid.area.width,
-            takeAll ? std::optional<int>{buttonWidth} : std::nullopt);
+        header = InventoryLayout::PlacePairHeader({panelX, 0, width, 0}, pad, h, grid.area.width,
+            takeAll ? std::optional<int>{buttonWidth} : std::nullopt, pair.shop != nullptr);
+        const int height = grid.area.height + chrome + (pair.shop ? header.extraHeight : 0);
+        ui.bounds = {panelX, (screen->psizey - height) / 2, width, height};
+        header.MoveDown(ui.bounds.y);
+        Place(ui.panel, ui.bounds);
+        Place(ui.textView, ui.bounds);
         const int tabsTop = header.tabsTop;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
@@ -367,7 +369,7 @@ public:
             sides[i].firstRow = std::clamp(sides[i].firstRow, 0, grid.LastRow(static_cast<int>(sides[i].items.size())));
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
         }
-        const int footerHeight = 2 * h - header.extraHeight;
+        const int footerHeight = 2 * h - (takeAll ? header.extraHeight : 0);
         footer = {x, ui.bounds.Bottom() - footerHeight - pad, contentWidth, footerHeight};
         bulkButton = takeAll ? header.takeAll
                              : Box{footer.Right() - buttonWidth, footer.y + 4, buttonWidth, h + 8};
@@ -592,11 +594,14 @@ public:
         const auto close = header.close;
         const int left = footer.x, top = close.y, h = ui.lineHeight;
         const bool takeAll = pair.CanTakeAll();
-        if (!takeAll) {
-            const auto heading = pair.shop ? ui.Label(L"ТОРГОВЛЯ", "TRADE") : ui.Label(L"КРАЖА", "STEAL");
-            ui.Text(left, top, heading, footer.width / 2, Bronze);
+        int walletReserve = 0;
+        if (pair.shop) {
+            const auto walletLabel = ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet);
+            walletReserve = ui.Width(walletLabel) + 12;
+            ui.Text(close.x - walletReserve, top, walletLabel, walletReserve - 8, Bright, true);
+        } else if (!takeAll) {
+            ui.Text(left, top, ui.Label(L"КРАЖА", "STEAL"), footer.width / 2, Bronze);
         }
-        if (pair.shop) ui.Text(left + footer.width / 2, top, ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left - footer.width / 2 - 12, Bright, true);
         ui.DrawCloseButton(close, deal ? std::nullopt : point);
         ui.Fill({left, header.ruleY, footer.width, 1}, Rule);
         if (takeAll) {
@@ -605,9 +610,10 @@ public:
         }
         for (int i = 0; i < 2; ++i) {
             const auto& side = sides[i];
-            const auto title = i == 1 ? ui.Label(L"Вещи героя", "Your items")
-                : pair.shop ? std::string(pair.shop->NpcLeft->name[0].ToChar()) : std::string(pair.other->GetName().ToChar());
-            const auto label = header.Title(side.grid.area, h, i == 1, takeAll);
+            const auto title = pair.shop
+                ? std::string((i == 1 ? player : pair.shop->NpcLeft)->name[0].ToChar())
+                : i == 1 ? ui.Label(L"Вещи героя", "Your items") : std::string(pair.other->GetName().ToChar());
+            const auto label = header.Title(side.grid.area, h, i == 1, walletReserve);
             ui.Text(label.x, label.y, title, label.width, Bronze);
             ui.Fill({side.grid.area.x, side.grid.area.y - 2, side.grid.area.width, 1}, Rule);
             ui.DrawTabs(side.tabs, side.category, side.counts, deal ? std::nullopt : point);
