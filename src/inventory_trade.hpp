@@ -95,8 +95,8 @@ class TradePanel {
     InventoryPanel& ui;
     InventoryPair pair;
     std::array<Side, 2> sides;
-    Box close, bulkButton, footer, card, confirm, cancel, number, slider;
-    int headerRuleY = 0;
+    InventoryLayout::PairHeader header{};
+    Box bulkButton, footer, card, confirm, cancel, number, slider;
     int currency = -1;
     std::int64_t wallet = 0;
     std::vector<Lot> marked;
@@ -356,10 +356,8 @@ public:
         const int x = ui.bounds.x + pad;
         const int contentWidth = width - 2 * pad;
         const int buttonWidth = (std::min)(contentWidth / 2, ui.Width(BulkActionLabel()) + 21);
-        const auto header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h, grid.area.width,
+        header = InventoryLayout::PlacePairHeader(ui.bounds, pad, h, grid.area.width,
             takeAll ? std::optional<int>{buttonWidth} : std::nullopt);
-        close = header.close;
-        headerRuleY = header.ruleY;
         const int tabsTop = header.tabsTop;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
@@ -492,7 +490,7 @@ public:
             }
             return false;
         }
-        if (close.Hit(point.x, point.y)) return true;
+        if (header.close.Hit(point.x, point.y)) return true;
         for (int i = 0; i < 2; ++i) {
             auto& side = sides[i];
             if (const auto category = side.tabs.Hit(point.x, point.y)) {
@@ -591,6 +589,7 @@ public:
         const auto alpha = zrenderer->GetAlphaBlendSource();
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         ui.panel.Blit();
+        const auto close = header.close;
         const int left = footer.x, top = close.y, h = ui.lineHeight;
         const bool takeAll = pair.CanTakeAll();
         if (!takeAll) {
@@ -599,7 +598,7 @@ public:
         }
         if (pair.shop) ui.Text(left + footer.width / 2, top, ui.Label(L"Золото", "Gold") + "  " + std::to_string(wallet), close.x - left - footer.width / 2 - 12, Bright, true);
         ui.DrawCloseButton(close, deal ? std::nullopt : point);
-        ui.Fill({left, headerRuleY, footer.width, 1}, Rule);
+        ui.Fill({left, header.ruleY, footer.width, 1}, Rule);
         if (takeAll) {
             const bool enabled = !deal && sides[0].counts[static_cast<int>(Category::All)] > 0;
             Control(bulkButton, BulkActionLabel(), deal ? std::nullopt : point, enabled);
@@ -608,8 +607,8 @@ public:
             const auto& side = sides[i];
             const auto title = i == 1 ? ui.Label(L"Вещи героя", "Your items")
                 : pair.shop ? std::string(pair.shop->NpcLeft->name[0].ToChar()) : std::string(pair.other->GetName().ToChar());
-            const int titleWidth = i == 0 && takeAll ? bulkButton.x - side.grid.area.x - 8 : side.grid.area.width;
-            ui.Text(side.grid.area.x, headerRuleY + 5, title, titleWidth, Bronze);
+            const auto label = header.Title(side.grid.area, h, i == 1, takeAll);
+            ui.Text(label.x, label.y, title, label.width, Bronze);
             ui.Fill({side.grid.area.x, side.grid.area.y - 2, side.grid.area.width, 1}, Rule);
             ui.DrawTabs(side.tabs, side.category, side.counts, deal ? std::nullopt : point);
             const int slots = side.grid.columns * side.grid.rows, first = side.firstRow * side.grid.columns;

@@ -23,6 +23,13 @@ struct Box {
 struct PairHeader {
     Box close, takeAll;
     int ruleY, tabsTop, extraHeight;
+
+    Box Title(Box grid, int lineHeight, bool hero, bool loot) const {
+        if (!loot) return {grid.x, ruleY + 5, grid.width, lineHeight};
+        const int y = close.y + (close.height - lineHeight) / 2;
+        const int width = hero ? std::clamp(close.x - grid.x - 8, 0, grid.width) : grid.width;
+        return {grid.x, y, width, lineHeight};
+    }
 };
 
 inline PairHeader PlacePairHeader(Box panel, int padding, int lineHeight, int leftGridWidth,

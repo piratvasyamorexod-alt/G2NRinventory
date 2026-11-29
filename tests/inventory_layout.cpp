@@ -115,11 +115,15 @@ int main() {
 
     for (const auto bounds : {Box{14, 61, 452, 238}, Box{442, 162, 1036, 756}, Box{1150, 270, 1549, 1620}}) {
         const int padding = bounds.width < 500 ? 8 : bounds.width < 1100 ? 13 : 20;
-        const int leftGridWidth = (bounds.width - 5 * padding) / 2 - 4;
+        const int paneWidth = (bounds.width - 5 * padding) / 2;
+        const int leftGridWidth = paneWidth - 4;
+        const Box leftGrid{bounds.x + padding, 0, leftGridWidth, 0};
+        const Box rightGrid{leftGrid.x + paneWidth + 3 * padding, 0, leftGridWidth, 0};
         for (const int line : {16, 28, 36}) {
             const auto normal = PlacePairHeader(bounds, padding, line, leftGridWidth, std::nullopt);
             assert(normal.close.y == bounds.y + padding && normal.ruleY == normal.close.Bottom());
             assert(normal.extraHeight == 0 && normal.takeAll.width == 0);
+            assert(normal.Title(rightGrid, line, true, false).y == normal.ruleY + 5);
 
             const auto loot = PlacePairHeader(bounds, padding, line, leftGridWidth, 139);
             const auto button = loot.takeAll;
@@ -128,6 +132,12 @@ int main() {
             assert(std::abs(2 * button.x + button.width - gridCenterTwice) <= 1);
             assert(loot.close.Bottom() < loot.ruleY && loot.ruleY < button.y);
             assert(button.Bottom() < loot.tabsTop);
+            const auto lootTitle = loot.Title(leftGrid, line, false, true);
+            const auto heroTitle = loot.Title(rightGrid, line, true, true);
+            assert(lootTitle.x == leftGrid.x && lootTitle.Right() == leftGrid.Right());
+            assert(heroTitle.x == rightGrid.x && heroTitle.Right() <= loot.close.x - 8);
+            assert(lootTitle.y == heroTitle.y && lootTitle.y >= loot.close.y);
+            assert(lootTitle.Bottom() <= loot.close.Bottom() && lootTitle.Bottom() < button.y);
             assert(loot.extraHeight == loot.ruleY - normal.ruleY);
             assert(loot.tabsTop == bounds.y + 2 * (line + padding) + loot.extraHeight);
             assert(loot.ruleY + 5 + line <= loot.tabsTop);
