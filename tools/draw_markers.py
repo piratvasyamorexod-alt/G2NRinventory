@@ -45,26 +45,6 @@ def make_badge(kind, rim, highlight):
     return canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 
-def make_coin():
-    canvas = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE))
-    draw = ImageDraw.Draw(canvas)
-
-    def box(left, top, right, bottom):
-        return tuple(round(n * SCALE) for n in (left, top, right, bottom))
-
-    for y in (17, 12, 7):
-        draw.ellipse(box(3, y + 3, 28, y + 13), fill="#623b18")
-        draw.rectangle(box(3, y + 4, 28, y + 8), fill="#965e24")
-        draw.ellipse(box(3, y + 2, 28, y + 12), fill="#c28a36")
-        face = box(3, y, 28, y + 9)
-        draw.ellipse(face, fill="#dbac51", outline="#f4cd76", width=SCALE)
-        draw.arc(face, 24, 156, fill="#fff0aa", width=SCALE)
-
-    draw.ellipse(box(10, 9, 20, 12), fill="#c58d37")
-    draw.line((12 * SCALE, 10 * SCALE, 18 * SCALE, 10 * SCALE), fill="#f4ce79", width=SCALE)
-    return canvas.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
-
-
 def make_icon(kind):
     # Use a single ink color, including under transparent texels, so the
     # DXT3 color blocks cannot introduce a dark or colored fringe.
@@ -88,7 +68,14 @@ def make_icon(kind):
     def fill(points):
         draw.polygon([(round(x * SCALE), round(y * SCALE)) for x, y in points], fill=255)
 
-    if kind == "RECENT":
+    if kind == "COIN":
+        oval(4, 5, 28, 15)
+        stroke([(5, 10), (5, 21)])
+        stroke([(27, 10), (27, 21)])
+        for y in (16, 21):
+            stroke([(5, y), (7, y + 2), (11, y + 3.5), (16, y + 4),
+                    (21, y + 3.5), (25, y + 2), (27, y)])
+    elif kind == "RECENT":
         oval(4, 4, 28, 28)
         stroke([(16, 10), (16, 16), (21, 13)])
         draw.ellipse(box(24, 4, 28, 8), fill=255)
@@ -175,7 +162,16 @@ def write_texture(kind, image):
     data = dds.getvalue()
     assert data[84:88] == b"DXT3" and len(data[128:]) == SIZE * SIZE
     header = pack("<4s8I", b"ZTEX", 0, 12, SIZE, SIZE, 1, SIZE, SIZE, 0xFF24261A)
-    (TEXTURES / f"G2NRI_{kind}-C.TEX").write_bytes(header + data[128:])
+    blocks = bytearray(data[128:])
+    if kind == "COIN":
+        # Preserve the narrow transparent gaps when encoding the DXT3 alpha.
+        alpha = image.getchannel("A").load()
+        for y in range(0, SIZE, 4):
+            for x in range(0, SIZE, 4):
+                offset = (y // 4 * (SIZE // 4) + x // 4) * 16
+                values = [alpha[x + col, y + row] >> 4 for row in range(4) for col in range(4)]
+                blocks[offset:offset + 8] = pack("<Q", sum(value << (4 * i) for i, value in enumerate(values)))
+    (TEXTURES / f"G2NRI_{kind}-C.TEX").write_bytes(header + blocks)
 
 
 if __name__ == "__main__":
@@ -186,6 +182,6 @@ if __name__ == "__main__":
         ("UPGRADE", "#708054", "#b7c98e"),
     ):
         write_texture(kind, make_badge(kind, rim, highlight))
-    write_texture("COIN", make_coin())
+    write_texture("COIN", make_icon("COIN"))
     for kind in ("RECENT", "ALL", "WEAPONS", "ARMOR", "AMMO", "MAGIC", "POTIONS", "SUPPLIES", "DOCUMENTS", "OTHER", "SALE"):
         write_texture(f"TAB_{kind}", make_icon(kind))
