@@ -2,6 +2,7 @@
 
 from io import BytesIO
 from pathlib import Path
+from random import Random
 from struct import pack
 
 from PIL import Image, ImageDraw
@@ -50,7 +51,7 @@ def make_icon(kind):
     # DXT3 color blocks cannot introduce a dark or colored fringe.
     mask = Image.new("L", (SIZE * SCALE, SIZE * SCALE))
     draw = ImageDraw.Draw(mask)
-    stroke_width = 2
+    stroke_width = 2.4 if kind == "COIN" else 2
     radius = stroke_width / 2
 
     def box(left, top, right, bottom):
@@ -58,7 +59,7 @@ def make_icon(kind):
 
     def stroke(points):
         draw.line([(round(x * SCALE), round(y * SCALE)) for x, y in points],
-                  fill=255, width=stroke_width * SCALE, joint="curve")
+                  fill=255, width=round(stroke_width * SCALE), joint="curve")
         for x, y in points:
             draw.ellipse(box(x - radius, y - radius, x + radius, y + radius), fill=255)
 
@@ -69,12 +70,20 @@ def make_icon(kind):
         draw.polygon([(round(x * SCALE), round(y * SCALE)) for x, y in points], fill=255)
 
     if kind == "COIN":
-        oval(4, 5, 28, 15)
-        stroke([(5, 10), (5, 21)])
-        stroke([(27, 10), (27, 21)])
-        for y in (16, 21):
-            stroke([(5, y), (7, y + 2), (11, y + 3.5), (16, y + 4),
-                    (21, y + 3.5), (25, y + 2), (27, y)])
+        stroke([(3.5, 12), (4.5, 8), (8, 4.5), (12.5, 3.5), (17, 4.5),
+                (20.5, 8), (21.5, 12.5), (19, 17), (15, 20), (10, 20),
+                (6, 18), (3.5, 15), (3.5, 12)])
+        stroke([(7.5, 12), (8.5, 9.5), (11, 8)])
+
+        rim = [(9, 20.5), (10.5, 17.5), (15, 14), (21, 12.5), (26, 13.5),
+               (29, 16.5), (29, 20), (25, 24), (20, 26.5), (14, 27),
+               (10, 25), (9, 22.5), (9, 20.5)]
+        edge = [(round(x * SCALE), round(y * SCALE)) for x, y in rim]
+        # Clear the rear coin under the face and leave a narrow gap around the front rim.
+        draw.polygon(edge, fill=0)
+        draw.line(edge, fill=0, width=5 * SCALE, joint="curve")
+        stroke(rim)
+        stroke([(16, 21.5), (20, 17.5), (23, 20), (19, 23), (16, 21.5)])
     elif kind == "RECENT":
         oval(4, 4, 28, 28)
         stroke([(16, 10), (16, 16), (21, 13)])
@@ -151,8 +160,14 @@ def make_icon(kind):
         stroke([(17, 5), (27, 5), (27, 15), (14, 28), (4, 18), (17, 5)])
         oval(19, 8, 24, 13)
 
+    alpha = mask.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    if kind == "COIN":
+        grain = Random(31)
+        worn = Image.new("L", (SIZE, SIZE))
+        worn.putdata([round(value * grain.uniform(0.55, 1.0)) for value in alpha.tobytes()])
+        alpha = worn
     image = Image.new("RGBA", (SIZE, SIZE), "#c5a573")
-    image.putalpha(mask.resize((SIZE, SIZE), Image.Resampling.LANCZOS))
+    image.putalpha(alpha)
     return image
 
 
