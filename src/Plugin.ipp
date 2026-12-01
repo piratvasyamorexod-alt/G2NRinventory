@@ -565,7 +565,7 @@ class InventoryPanel {
         if (!line.empty()) lines.push_back({std::move(line), ink});
     }
 
-    std::vector<Line> ItemDetails(oCItem& item, int amount, int width, bool showValue) {
+    std::vector<Line> ItemDetails(oCItem& item, int amount, int width, const std::string& tradePrice) {
         std::vector<Line> lines;
         const auto wrap = [&](std::string text, unsigned long ink = Paper) {
             if (cyrillic) Normalize(text);
@@ -576,6 +576,7 @@ class InventoryPanel {
         };
         const std::string name = item.name.ToChar();
         wrap(name, Bright);
+        if (!tradePrice.empty()) wrap(tradePrice, Bronze);
         if (item.flags & ITM_FLAG_ACTIVE) {
             wrap(Label(L"Экипировано", "Equipped"), Equipped);
         }
@@ -669,7 +670,7 @@ class InventoryPanel {
                 || (hasRequirement(NPC_ATR_DEXTERITY, value) && label == Label(L"Необходимо ловкости", "Dexterity required")))) continue;
             wrap(value != 0 ? text + "  " + std::to_string(value) : text);
         }
-        if (showValue && item.value > 0) {
+        if (tradePrice.empty() && item.value > 0) {
             if (amount > 1) add(L"Цена за штуку", "Value per item", item.value);
             else add(L"Цена", "Value", item.value);
         }
@@ -690,8 +691,7 @@ class InventoryPanel {
         const int cardWidth = (std::min)(std::clamp(screen->psizex * 2 / 5, 260, 480), screen->psizex / 2 - gap - 2);
         const int maxWidth = cardWidth - 2 * pad;
         const int maxRows = (screen->psizey * 3 / 4 - 2 * pad) / lineHeight;
-        auto lines = ItemDetails(*item, amount, maxWidth, tradePrice.empty());
-        if (!tradePrice.empty()) lines.insert(lines.begin() + (lines.empty() ? 0 : 1), {tradePrice, Bronze});
+        const auto lines = ItemDetails(*item, amount, maxWidth, tradePrice);
         if (lines.empty() || maxRows < 3) return;
         int width = 0;
         for (const auto& line : lines) width = (std::max)(width, Width(line.text));
