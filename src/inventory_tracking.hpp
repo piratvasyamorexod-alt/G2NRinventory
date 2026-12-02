@@ -2,6 +2,7 @@
 
 InventoryHistory::History history;
 void InvalidateArmorAppearance();
+void RestoreHelmetVisual();
 bool trackingPaused = false;
 bool usingItemState = false;
 int directDocument = -1;
@@ -223,6 +224,7 @@ auto LoadHistoryHook = Union::CreateHook(
 
 void __fastcall LoadHistory(oCGame* game, void* edx, int slot, int globals) {
     const bool previous = std::exchange(trackingPaused, true);
+    if (game == ogame) RestoreHelmetVisual();
     LoadHistoryHook(game, edx, slot, globals);
     trackingPaused = previous;
     if (!useUnionSaveEvents && slot >= 0 && globals && player) {
@@ -235,6 +237,7 @@ auto NewGameHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::LoadGame), &NewGame, Union::HookType::Hook_Detours);
 
 void __fastcall NewGame(oCGame* game, void* edx, int slot, const zSTRING& world) {
+    if (game == ogame) RestoreHelmetVisual();
     history = {};
     InvalidateArmorAppearance();
     NewGameHook(game, edx, slot, world);

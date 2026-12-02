@@ -10,6 +10,11 @@ bool IsBodyArmor(const oCItem& item) {
     return (item.mainflag & ITM_CAT_ARMOR) && !(item.flags & ITM_FLAG_SHIELD) && item.wear != ITM_WEAR_HEAD;
 }
 
+oCItem* EquippedHelmet(oCNpc& npc) {
+    auto* item = npc.GetSlotItem(zSTRING(NPC_NODE_HELMET));
+    return item && IsHelmet(*item) && (item->flags & ITM_FLAG_ACTIVE) ? item : nullptr;
+}
+
 enum class ArmorAction { Full, Armor, Skin };
 
 struct ArmorVisualPass {
@@ -34,6 +39,74 @@ bool CanStyleHero(oCNpc* npc) {
     return npc && npc == player && ogame && InventoryAvailable() && !trackingPaused && !ogame->inLoadSaveGame
         && npc->GetHomeWorld() && npc->GetVisual()
         && npc->IsHuman() && !(npc->GetBodyState() & alteredBody);
+}
+
+struct HelmetVisual {
+    oCItem* item = nullptr;
+    zCVisual* original = nullptr;
+    zCVisual* replacement = nullptr;
+};
+
+HelmetVisual helmetVisual;
+bool helmetVisualPaused = false;
+
+void RestoreHelmetVisual() {
+    const auto previous = std::exchange(helmetVisual, HelmetVisual{});
+    if (!previous.item) return;
+    if (previous.item->GetVisual() == previous.replacement) previous.item->SetVisual(previous.original);
+    previous.original->Release();
+    previous.item->Release();
+}
+
+void SyncHelmetAppearance() {
+    if (helmetVisualPaused) return;
+    const auto& look = history.GetHelmetLook();
+    if (!helmetVisual.item && look.empty()) return;
+    auto* item = !look.empty() && CanStyleHero(player) ? EquippedHelmet(*player) : nullptr;
+    if (item && helmetVisual.item == item && item->GetVisual() == helmetVisual.replacement) return;
+    RestoreHelmetVisual();
+    if (!item || !item->GetVisual()) return;
+
+    auto* replacement = zCVisual::LoadVisual(zSTRING(look.c_str()));
+    if (!replacement || !zCObject::CheckInheritance(zCProgMeshProto::classDef, replacement->_GetClassDef())) {
+        if (replacement) replacement->Release();
+        history.SetHelmetLook({});
+        return;
+    }
+
+    auto* original = item->GetVisual();
+    original->AddRef();
+    item->AddRef();
+    helmetVisual = {item, original, replacement};
+    item->SetVisual(replacement);
+    replacement->Release();
+}
+
+void SelectHelmetLook(std::string mesh) {
+    RestoreHelmetVisual();
+    history.SetHelmetLook(std::move(mesh));
+    SyncHelmetAppearance();
+}
+
+oCVob* __fastcall RemoveStyledHelmet(oCNpc*, void*, TNpcSlot*, int, int);
+auto RemoveStyledHelmetHook = Union::CreateHook(
+    SIGNATURE_OF(static_cast<oCVob* (oCNpc::*)(TNpcSlot*, int, int)>(&oCNpc::RemoveFromSlot)),
+    &RemoveStyledHelmet, Union::HookType::Hook_Detours);
+
+oCVob* __fastcall RemoveStyledHelmet(oCNpc* npc, void* edx, TNpcSlot* slot, int first, int second) {
+    if (helmetVisual.item && slot && slot->vob == helmetVisual.item) RestoreHelmetVisual();
+    return RemoveStyledHelmetHook(npc, edx, slot, first, second);
+}
+
+void __fastcall SaveUnstyledHelmet(oCGame*, void*, int, int);
+auto SaveUnstyledHelmetHook = Union::CreateHook(
+    SIGNATURE_OF(&oCGame::WriteSavegame), &SaveUnstyledHelmet, Union::HookType::Hook_Detours);
+
+void __fastcall SaveUnstyledHelmet(oCGame* game, void* edx, int slot, int globals) {
+    const bool previous = std::exchange(helmetVisualPaused, true);
+    if (game == ogame) RestoreHelmetVisual();
+    SaveUnstyledHelmetHook(game, edx, slot, globals);
+    helmetVisualPaused = previous;
 }
 
 int __fastcall ApplyArmorMesh(zCModel*, void*, const zSTRING&);

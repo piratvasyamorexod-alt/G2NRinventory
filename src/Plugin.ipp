@@ -82,12 +82,7 @@ struct EquippedGear {
         return equipped && IsBodyArmor(*equipped) ? equipped : nullptr;
     }
 
-    static const oCItem* WornHelmet(oCNpc& npc) {
-        const auto* item = npc.GetSlotItem(zSTRING(NPC_NODE_HELMET));
-        return item && IsHelmet(*item) && (item->flags & ITM_FLAG_ACTIVE) ? item : nullptr;
-    }
-
-    explicit EquippedGear(oCNpc& npc) : armor(WornArmor(npc)), helmet(WornHelmet(npc)) {
+    explicit EquippedGear(oCNpc& npc) : armor(WornArmor(npc)), helmet(EquippedHelmet(npc)) {
         if (auto* weapon = npc.GetEquippedMeleeWeapon()) melee = WeaponDamage(*weapon);
         if (auto* weapon = npc.GetEquippedRangedWeapon()) ranged = WeaponDamage(*weapon);
     }
@@ -229,7 +224,7 @@ InventoryPosition lastInventoryPosition;
 
 int CategoryTabHeight() { return std::clamp(screen->psizey / 32, 26, 40); }
 
-enum class Command { None, Use, OpenAll, Close, ArmorFull, ArmorOnly, ArmorSkin };
+enum class Command { None, Use, OpenAll, Close, ArmorFull, ArmorOnly, ArmorSkin, HelmetReset };
 
 class InventoryPanel {
     friend class TradePanel;
@@ -288,13 +283,25 @@ class InventoryPanel {
         bool enabled = true;
     };
 
-    using MenuOptions = std::array<MenuOption, 3>;
+    using MenuOptions = std::array<MenuOption, 4>;
 
     MenuOptions ItemOptions() const {
         if (itemMenu->package) {
             return {{{Label(L"Открыть", "Open"), Command::Use},
                      {Label(L"Открыть все", "Open all"), Command::OpenAll, Amount(selected) > 1},
                      {}}};
+        }
+        if (IsHelmet(*itemMenu->item)) {
+            const auto* equipped = EquippedHelmet(*player);
+            const bool wearing = equipped == itemMenu->item;
+            const bool hasLook = !history.GetHelmetLook().empty();
+            return {{{wearing ? Label(L"Снять шлем", "Remove helmet") : Label(L"Надеть полностью", "Equip normally"),
+                      Command::ArmorFull},
+                     {Label(L"Надеть как броню", "Equip for stats"), Command::ArmorOnly,
+                      equipped && !wearing && (hasLook || InventoryHistory::ValidHelmetLook(equipped->file.ToChar()))},
+                     {Label(L"Надеть как скин", "Use as appearance"), Command::ArmorSkin,
+                      equipped && InventoryHistory::ValidHelmetLook(itemMenu->item->file.ToChar())},
+                     hasLook ? MenuOption{Label(L"Сбросить скин", "Reset appearance"), Command::HelmetReset} : MenuOption{}}};
         }
         return {{{Label(L"Надеть полностью", "Equip normally"), Command::ArmorFull},
                  {Label(L"Надеть как броню", "Equip as armor"), Command::ArmorOnly},
@@ -611,7 +618,7 @@ class InventoryPanel {
         }
         const oCItem* worn = nullptr;
         if (!(item.flags & ITM_FLAG_ACTIVE)) {
-            if (IsHelmet(item)) worn = EquippedGear::WornHelmet(*player);
+            if (IsHelmet(item)) worn = EquippedHelmet(*player);
             else if (IsBodyArmor(item)) worn = EquippedGear::WornArmor(*player);
         }
         if (worn == &item) worn = nullptr;
@@ -1094,7 +1101,7 @@ public:
         if (!shift) {
             if (returning) return Command::None;
             const bool package = IsOpenablePackage(*item);
-            if (!package && !IsBodyArmor(*item)) return Command::Use;
+            if (!package && !IsBodyArmor(*item) && !(IsHelmet(*item) && EquippedHelmet(*player))) return Command::Use;
             itemMenu.emplace(ItemMenu{p, item, item->GetInstance(), package});
             inv.SetHandleEventTop();
             return Command::None;
@@ -1435,6 +1442,7 @@ HotbarPanel& GetHotbar() {
 }
 
 void ReleaseInventoryUi(bool reacquireMouse = false) {
+    RestoreHelmetVisual();
     CloseSession(reacquireMouse);
     delete std::exchange(hotbar, nullptr);
     functionHeld.fill(false);
@@ -1540,6 +1548,33 @@ void UseSelected(oCNpcInventory& inv) {
     if (!pressed && zinput == input) {
         input->SetKey(button, FALSE);
         input->KeyToggled(button);
+    }
+}
+
+void ApplyHelmetCommand(oCItem& selected, Command command) {
+    if (!CanStyleHero(player)) return;
+    auto* npc = player;
+    auto* equipped = EquippedHelmet(*npc);
+    if (command == Command::HelmetReset) {
+        SelectHelmetLook({});
+    } else if (command == Command::ArmorSkin) {
+        const std::string mesh = selected.file.ToChar();
+        if (equipped && InventoryHistory::ValidHelmetLook(mesh)) SelectHelmetLook(mesh);
+    } else if (command == Command::ArmorOnly) {
+        if (!equipped || equipped == &selected) return;
+        auto mesh = history.GetHelmetLook();
+        if (mesh.empty()) mesh = equipped->file.ToChar();
+        if (!InventoryHistory::ValidHelmetLook(mesh)) return;
+        if (!npc->CanUse(&selected)) { npc->DisplayCannotUse(); return; }
+        npc->EquipItem(&selected);
+        if (player == npc && EquippedHelmet(*npc) == &selected) SelectHelmetLook(std::move(mesh));
+    } else if (command == Command::ArmorFull) {
+        if (equipped == &selected) npc->UnequipItem(&selected);
+        else {
+            if (!npc->CanUse(&selected)) { npc->DisplayCannotUse(); return; }
+            npc->EquipItem(&selected);
+        }
+        if (player == npc && EquippedHelmet(*npc) != equipped) SelectHelmetLook({});
     }
 }
 
@@ -1766,6 +1801,7 @@ void __cdecl PollInventory() {
     PollHook();
     if (!InventoryAvailable()) return;
     SyncArmorAppearance();
+    SyncHelmetAppearance();
     const auto pair = CurrentInventoryPair();
     if (pair.other) {
         if (!PreparePairSession(pair)) return;
@@ -1808,9 +1844,12 @@ void __cdecl PollInventory() {
         }
     } else if (result != Command::None) {
         if (auto* armor = session->panel.SelectedItem()) {
-            const auto action = result == Command::ArmorFull ? ArmorAction::Full
-                : result == Command::ArmorOnly ? ArmorAction::Armor : ArmorAction::Skin;
-            ApplyArmorAction(*player, *armor, action);
+            if (IsHelmet(*armor)) ApplyHelmetCommand(*armor, result);
+            else {
+                const auto action = result == Command::ArmorFull ? ArmorAction::Full
+                    : result == Command::ArmorOnly ? ArmorAction::Armor : ArmorAction::Skin;
+                ApplyArmorAction(*player, *armor, action);
+            }
         }
     }
     PumpPackageOpening(inv);

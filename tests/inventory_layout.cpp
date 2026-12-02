@@ -84,14 +84,17 @@ int main() {
     assert(loaded.Rank(6) == 0 && !loaded.WasRead(5) && !loaded.WasRead(6) && loaded.ForSale(6) == 1);
     assert(!loaded.GetArmorLook());
     history.SetArmorLook(InventoryHistory::ArmorLook{"HUMAN Body Armor", 2});
+    history.SetHelmetLook("ItAr_DJG_Helm.3ds");
     std::stringstream withArmorLook;
     history.Save(withArmorLook, [](int instance) { return "IT_TEST_" + std::to_string(instance); });
     assert(loaded.Load(withArmorLook, [](const std::string&) { return 6; }));
     assert(loaded.GetArmorLook() && loaded.GetArmorLook()->mesh == "HUMAN Body Armor"
         && loaded.GetArmorLook()->texture == 2 && loaded.HasHotbar());
-    std::istringstream baseBody("G2NRinventory 2\nA 0 \"\"\nA 0 \"..\\\\invalid\"\n");
+    assert(loaded.GetHelmetLook() == "ItAr_DJG_Helm.3ds");
+    std::istringstream baseBody("G2NRinventory 2\nA 0 \"\"\nA 0 \"..\\\\invalid\"\nM \"../invalid.3ds\"\n");
     assert(loaded.Load(baseBody, [](const std::string&) { return -1; }));
     assert(loaded.GetArmorLook() && loaded.GetArmorLook()->mesh.empty());
+    assert(loaded.GetHelmetLook().empty());
     std::istringstream noAppearance("G2NRinventory 2\n");
     assert(loaded.Load(noAppearance, [](const std::string&) { return -1; }));
     assert(!loaded.GetArmorLook());
