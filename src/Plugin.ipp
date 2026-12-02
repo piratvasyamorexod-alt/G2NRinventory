@@ -68,6 +68,7 @@ int WeaponDamage(oCItem& item) {
 struct EquippedGear {
     std::optional<int> melee, ranged;
     const oCItem* armor;
+    const oCItem* helmet;
 
     static const oCItem* WornArmor(oCNpc& npc) {
         const auto* equipped = npc.GetEquippedArmor();
@@ -81,7 +82,12 @@ struct EquippedGear {
         return equipped && IsBodyArmor(*equipped) ? equipped : nullptr;
     }
 
-    explicit EquippedGear(oCNpc& npc) : armor(WornArmor(npc)) {
+    static const oCItem* WornHelmet(oCNpc& npc) {
+        const auto* item = npc.GetSlotItem(zSTRING(NPC_NODE_HELMET));
+        return item && IsHelmet(*item) && (item->flags & ITM_FLAG_ACTIVE) ? item : nullptr;
+    }
+
+    explicit EquippedGear(oCNpc& npc) : armor(WornArmor(npc)), helmet(WornHelmet(npc)) {
         if (auto* weapon = npc.GetEquippedMeleeWeapon()) melee = WeaponDamage(*weapon);
         if (auto* weapon = npc.GetEquippedRangedWeapon()) ranged = WeaponDamage(*weapon);
     }
@@ -92,8 +98,9 @@ struct EquippedGear {
             const auto& equipped = item.mainflag & ITM_CAT_NF ? melee : ranged;
             return equipped && damage > *equipped;
         }
-        return armor && &item != armor && IsBodyArmor(item)
-            && InventoryTrade::CompareProtection(item.protection, armor->protection) == InventoryTrade::ProtectionOrder::Higher;
+        const auto* worn = IsHelmet(item) ? helmet : IsBodyArmor(item) ? armor : nullptr;
+        return worn && &item != worn
+            && InventoryTrade::CompareProtection(item.protection, worn->protection) == InventoryTrade::ProtectionOrder::Higher;
     }
 };
 
@@ -602,8 +609,11 @@ class InventoryPanel {
             }
             if (item.mainflag & ITM_CAT_NF && item.range > 0) add(L"Дальность удара", "Melee reach", item.range);
         }
-        const oCItem* worn = IsBodyArmor(item) && !(item.flags & ITM_FLAG_ACTIVE)
-            ? EquippedGear::WornArmor(*player) : nullptr;
+        const oCItem* worn = nullptr;
+        if (!(item.flags & ITM_FLAG_ACTIVE)) {
+            if (IsHelmet(item)) worn = EquippedGear::WornHelmet(*player);
+            else if (IsBodyArmor(item)) worn = EquippedGear::WornArmor(*player);
+        }
         if (worn == &item) worn = nullptr;
         std::array<bool, oEDamageIndex_MAX> shownProtection{};
         for (int i = 0; i < oEDamageIndex_MAX; ++i) {

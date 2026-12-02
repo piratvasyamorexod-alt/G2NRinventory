@@ -2,8 +2,12 @@
 
 using InventoryHistory::ArmorLook;
 
+bool IsHelmet(const oCItem& item) {
+    return (item.mainflag & ITM_CAT_ARMOR) && !(item.flags & ITM_FLAG_SHIELD) && item.wear == ITM_WEAR_HEAD;
+}
+
 bool IsBodyArmor(const oCItem& item) {
-    return (item.mainflag & ITM_CAT_ARMOR) && !(item.flags & ITM_FLAG_SHIELD);
+    return (item.mainflag & ITM_CAT_ARMOR) && !(item.flags & ITM_FLAG_SHIELD) && item.wear != ITM_WEAR_HEAD;
 }
 
 enum class ArmorAction { Full, Armor, Skin };
