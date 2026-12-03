@@ -1101,7 +1101,7 @@ public:
         if (!shift) {
             if (returning) return Command::None;
             const bool package = IsOpenablePackage(*item);
-            if (!package && !IsBodyArmor(*item) && !(IsHelmet(*item) && EquippedHelmet(*player))) return Command::Use;
+            if (!package && !IsBodyArmor(*item) && !IsHelmet(*item)) return Command::Use;
             itemMenu.emplace(ItemMenu{p, item, item->GetInstance(), package});
             inv.SetHandleEventTop();
             return Command::None;
