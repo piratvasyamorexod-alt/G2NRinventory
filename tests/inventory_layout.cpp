@@ -94,10 +94,15 @@ int main() {
     std::istringstream baseBody("G2NRinventory 2\nA 0 \"\"\nA 0 \"..\\\\invalid\"\nM \"../invalid.3ds\"\n");
     assert(loaded.Load(baseBody, [](const std::string&) { return -1; }));
     assert(loaded.GetArmorLook() && loaded.GetArmorLook()->mesh.empty());
-    assert(loaded.GetHelmetLook().empty());
+    assert(!loaded.GetHelmetLook());
+    history.SetHelmetLook(std::string{});
+    std::stringstream hiddenHelmet;
+    history.Save(hiddenHelmet, [](int instance) { return "IT_TEST_" + std::to_string(instance); });
+    assert(loaded.Load(hiddenHelmet, [](const std::string&) { return 6; }));
+    assert(loaded.GetHelmetLook() && loaded.GetHelmetLook()->empty());
     std::istringstream noAppearance("G2NRinventory 2\n");
     assert(loaded.Load(noAppearance, [](const std::string&) { return -1; }));
-    assert(!loaded.GetArmorLook());
+    assert(!loaded.GetArmorLook() && !loaded.GetHelmetLook());
     for (int index = 100; index < 200; ++index) history.Acquire(index);
     assert(history.Recent().size() == InventoryHistory::History::MaximumRecent);
     assert(history.Rank(20) == -1 && history.Rank(199) == 0 && history.WasRead(20));

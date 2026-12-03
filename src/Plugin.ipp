@@ -148,7 +148,9 @@ void InitSprite(zCView& view, const char* name, int alpha = 255) {
 
 bool DrawItemPreview(oCItem& item, zCWorld* world, zCView& view) {
     // The renderer loads preview textures. Only inspect readiness here.
+    if (hiddenHelmet == &item) item.showVisual = helmetWasVisible;
     item.RenderItem(world, &view, 0.0f);
+    if (hiddenHelmet == &item) item.showVisual = false;
     auto* visual = item.GetVisual();
     if (!visual) return false;
 
@@ -294,13 +296,12 @@ class InventoryPanel {
         if (IsHelmet(*itemMenu->item)) {
             const auto* equipped = EquippedHelmet(*player);
             const bool wearing = equipped == itemMenu->item;
-            const bool hasLook = !history.GetHelmetLook().empty();
+            const bool hasLook = history.GetHelmetLook().has_value();
             return {{{wearing ? Label(L"Снять шлем", "Remove helmet") : Label(L"Надеть полностью", "Equip normally"),
                       Command::ArmorFull},
-                     {Label(L"Надеть как броню", "Equip for stats"), Command::ArmorOnly,
-                      equipped && !wearing && (hasLook || InventoryHistory::ValidHelmetLook(equipped->file.ToChar()))},
+                     {Label(L"Надеть как броню", "Equip for stats"), Command::ArmorOnly},
                      {Label(L"Надеть как скин", "Use as appearance"), Command::ArmorSkin,
-                      equipped && InventoryHistory::ValidHelmetLook(itemMenu->item->file.ToChar())},
+                      InventoryHistory::ValidHelmetLook(itemMenu->item->file.ToChar())},
                      hasLook ? MenuOption{Label(L"Сбросить скин", "Reset appearance"), Command::HelmetReset} : MenuOption{}}};
         }
         return {{{Label(L"Надеть полностью", "Equip normally"), Command::ArmorFull},
@@ -1556,26 +1557,35 @@ void ApplyHelmetCommand(oCItem& selected, Command command) {
     auto* npc = player;
     auto* equipped = EquippedHelmet(*npc);
     if (command == Command::HelmetReset) {
-        SelectHelmetLook({});
-    } else if (command == Command::ArmorSkin) {
-        const std::string mesh = selected.file.ToChar();
-        if (equipped && InventoryHistory::ValidHelmetLook(mesh)) SelectHelmetLook(mesh);
-    } else if (command == Command::ArmorOnly) {
-        if (!equipped || equipped == &selected) return;
-        auto mesh = history.GetHelmetLook();
-        if (mesh.empty()) mesh = equipped->file.ToChar();
-        if (!InventoryHistory::ValidHelmetLook(mesh)) return;
-        if (!npc->CanUse(&selected)) { npc->DisplayCannotUse(); return; }
-        npc->EquipItem(&selected);
-        if (player == npc && EquippedHelmet(*npc) == &selected) SelectHelmetLook(std::move(mesh));
-    } else if (command == Command::ArmorFull) {
-        if (equipped == &selected) npc->UnequipItem(&selected);
-        else {
-            if (!npc->CanUse(&selected)) { npc->DisplayCannotUse(); return; }
-            npc->EquipItem(&selected);
-        }
-        if (player == npc && EquippedHelmet(*npc) != equipped) SelectHelmetLook({});
+        SelectHelmetLook(std::nullopt);
+        return;
     }
+    if (command == Command::ArmorSkin) {
+        const std::string mesh = selected.file.ToChar();
+        if (InventoryHistory::ValidHelmetLook(mesh)) SelectHelmetLook(mesh);
+        return;
+    }
+    if (command == Command::ArmorFull && equipped == &selected) {
+        RestoreHelmetVisual();
+        npc->UnequipItem(&selected);
+        if (player == npc) {
+            const auto& look = history.GetHelmetLook();
+            if (EquippedHelmet(*npc) != &selected && look && look->empty()) SelectHelmetLook(std::nullopt);
+            else SyncHelmetAppearance();
+        }
+        return;
+    }
+    if (command != Command::ArmorFull && command != Command::ArmorOnly) return;
+    if (equipped != &selected) {
+        if (!npc->CanUse(&selected)) { npc->DisplayCannotUse(); return; }
+        RestoreHelmetVisual();
+        npc->EquipItem(&selected);
+    }
+    if (player != npc) return;
+    const bool selectedEquipped = EquippedHelmet(*npc) == &selected;
+    if (selectedEquipped && command == Command::ArmorFull) SelectHelmetLook(std::nullopt);
+    else if (selectedEquipped && !history.GetHelmetLook()) SelectHelmetLook(std::string{});
+    else SyncHelmetAppearance();
 }
 
 void PumpPackageOpening(oCNpcInventory& inv) {

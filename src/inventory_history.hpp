@@ -35,7 +35,8 @@ class History {
     std::map<int, int> sale;
     std::array<int, InventoryLayout::HotbarSlots> hotbar;
     std::optional<ArmorLook> armorLook;
-    std::string helmetLook;
+    // Absent follows the equipped helmet, empty hides it, and a mesh is an independent skin.
+    std::optional<std::string> helmetLook;
 
 public:
     static constexpr int MaximumRecent = 64;
@@ -45,8 +46,8 @@ public:
     const auto& GetArmorLook() const { return armorLook; }
 
     void SetArmorLook(std::optional<ArmorLook> appearance) { armorLook = std::move(appearance); }
-    const std::string& GetHelmetLook() const { return helmetLook; }
-    void SetHelmetLook(std::string appearance) { helmetLook = std::move(appearance); }
+    const auto& GetHelmetLook() const { return helmetLook; }
+    void SetHelmetLook(std::optional<std::string> appearance) { helmetLook = std::move(appearance); }
 
     bool HasHotbar() const {
         return std::any_of(hotbar.begin(), hotbar.end(), [](int instance) { return instance >= 0; });
@@ -109,7 +110,7 @@ public:
         sale.clear();
         hotbar.fill(-1);
         armorLook.reset();
-        helmetLook.clear();
+        helmetLook.reset();
         std::string line;
         if (!std::getline(input, line) || (line != "G2NRinventory 1" && line != "G2NRinventory 2")) return false;
         while (std::getline(input, line)) {
@@ -128,7 +129,8 @@ public:
             }
             if (kind == 'M') {
                 std::string mesh;
-                if (record >> std::quoted(mesh) && (record >> std::ws).eof() && ValidHelmetLook(mesh)) {
+                if (record >> std::quoted(mesh) && (record >> std::ws).eof()
+                    && (mesh.empty() || ValidHelmetLook(mesh))) {
                     helmetLook = std::move(mesh);
                 }
                 continue;
@@ -152,7 +154,7 @@ public:
     void Save(std::ostream& output, Resolve resolve) const {
         output << "G2NRinventory 2\n";
         if (armorLook) output << "A " << armorLook->texture << ' ' << std::quoted(armorLook->mesh) << '\n';
-        if (!helmetLook.empty()) output << "M " << std::quoted(helmetLook) << '\n';
+        if (helmetLook) output << "M " << std::quoted(*helmetLook) << '\n';
         const auto write = [&](char kind, int instance) {
             const auto name = resolve(instance);
             if (!name.empty()) output << kind << ' ' << name << '\n';
