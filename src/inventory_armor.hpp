@@ -30,13 +30,14 @@ const zCWorld* appearanceWorld = nullptr;
 bool appearanceDirty = false;
 bool appearanceOverridden = false;
 
+bool AppearanceAvailable();
 bool InventoryAvailable();
 
 void InvalidateArmorAppearance() { appearanceDirty = true; }
 
 bool CanStyleHero(oCNpc* npc) {
     constexpr int alteredBody = BS_MOD_TRANSFORMED | BS_MOD_CONTROLLED | BS_MOD_CONTROLLING;
-    return npc && npc == player && ogame && InventoryAvailable() && !trackingPaused && !ogame->inLoadSaveGame
+    return npc && npc == player && ogame && AppearanceAvailable() && !trackingPaused && !ogame->inLoadSaveGame
         && npc->GetHomeWorld() && npc->GetVisual()
         && npc->IsHuman() && !(npc->GetBodyState() & alteredBody);
 }
@@ -139,10 +140,15 @@ auto SaveUnstyledHelmetHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::WriteSavegame), &SaveUnstyledHelmet, Union::HookType::Hook_Detours);
 
 void __fastcall SaveUnstyledHelmet(oCGame* game, void* edx, int slot, int globals) {
+    if (game != ogame) {
+        SaveUnstyledHelmetHook(game, edx, slot, globals);
+        return;
+    }
     const bool previous = std::exchange(helmetVisualPaused, true);
-    if (game == ogame) RestoreHelmetVisual();
+    RestoreHelmetVisual();
     SaveUnstyledHelmetHook(game, edx, slot, globals);
     helmetVisualPaused = previous;
+    if (game == ogame) SyncHelmetAppearance();
 }
 
 int __fastcall ApplyArmorMesh(zCModel*, void*, const zSTRING&);
@@ -179,9 +185,14 @@ auto InitArmorModelHook = Union::CreateHook(
     SIGNATURE_OF(&oCNpc::InitModel), &InitArmorModel, Union::HookType::Hook_Detours);
 
 void __fastcall InitArmorModel(oCNpc* npc, void* edx) {
-    if (npc && npc == player) RestoreHelmetVisual();
-    if (npc != player || !InventoryAvailable()) {
+    if (!npc || npc != player) {
         InitArmorModelHook(npc, edx);
+        return;
+    }
+    RestoreHelmetVisual();
+    if (!InventoryAvailable()) {
+        InitArmorModelHook(npc, edx);
+        if (npc == player) SyncHelmetAppearance();
         return;
     }
     const auto& look = history.GetArmorLook();
@@ -200,6 +211,7 @@ void __fastcall InitArmorModel(oCNpc* npc, void* edx) {
         appearanceWorld = npc->GetHomeWorld();
         appearanceOverridden = pass && pass->model;
         appearanceDirty = false;
+        SyncHelmetAppearance();
     }
 }
 

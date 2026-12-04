@@ -1411,9 +1411,12 @@ bool inMainMenu = false;
 bool closingInventory = false;
 std::array<bool, HotbarSlots> functionHeld{};
 
+bool AppearanceAvailable() {
+    return !shuttingDown && !endingGameSession && (!gameMan || !gameMan->exitGame);
+}
+
 bool InventoryAvailable() {
-    return !shuttingDown && !endingGameSession && !inMainMenu && !closingInventory
-        && (!gameMan || !gameMan->exitGame);
+    return AppearanceAvailable() && !inMainMenu && !closingInventory;
 }
 
 bool CloseSession(bool reacquire = true) {
@@ -1443,7 +1446,6 @@ HotbarPanel& GetHotbar() {
 }
 
 void ReleaseInventoryUi(bool reacquireMouse = false) {
-    RestoreHelmetVisual();
     CloseSession(reacquireMouse);
     delete std::exchange(hotbar, nullptr);
     functionHeld.fill(false);
@@ -1451,6 +1453,7 @@ void ReleaseInventoryUi(bool reacquireMouse = false) {
 
 void BeginInventoryShutdown() {
     if (std::exchange(shuttingDown, true)) return;
+    RestoreHelmetVisual();
     ReleaseInventoryUi();
 }
 
@@ -1752,6 +1755,7 @@ void __fastcall DoneHotbar(oCGame* game, void* edx) {
         return;
     }
     const bool previous = std::exchange(endingGameSession, true);
+    RestoreHelmetVisual();
     ReleaseInventoryUi();
     DoneHotbarHook(game, edx);
     endingGameSession = previous;
@@ -1809,7 +1813,10 @@ auto PollHook = Union::CreateHook(
 void __cdecl PollInventory() {
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
-    if (!InventoryAvailable()) return;
+    if (!InventoryAvailable()) {
+        if (AppearanceAvailable()) SyncHelmetAppearance();
+        return;
+    }
     SyncArmorAppearance();
     SyncHelmetAppearance();
     const auto pair = CurrentInventoryPair();
