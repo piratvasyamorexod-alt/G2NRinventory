@@ -3,6 +3,7 @@
 #include "inventory_layout.hpp"
 #include "inventory_history.hpp"
 #include "inventory_search.hpp"
+#include "inventory_search_input.hpp"
 #include "inventory_archive.hpp"
 #include "inventory_trade_rules.hpp"
 #include "mouse_win32.hpp"
@@ -229,6 +230,9 @@ int CategoryTabHeight() { return std::clamp(screen->psizey / 32, 26, 40); }
 
 enum class Command { None, Use, OpenAll, Close, ArmorFull, ArmorOnly, ArmorSkin, HelmetReset };
 
+void BeginSearchKeyboard();
+void EndSearchKeyboard();
+
 class InventoryPanel {
     friend class TradePanel;
     zCView panel{0, 0, 8192, 8192};
@@ -261,7 +265,6 @@ class InventoryPanel {
     bool useSelection = false, cyrillic = true;
     std::string searchText;
     bool searchFocused = false;
-    int searchExitKey = 0;
     std::optional<InventoryPosition> beforeSearch;
     bool helpOpen = false;
     int helpTop = 0, helpLast = 0;
@@ -834,18 +837,12 @@ class InventoryPanel {
 public:
     bool IsHelpOpen() const { return helpOpen; }
     bool IsSearchFocused() const { return searchFocused; }
-    void BlurSearch() { searchFocused = false; }
-    void ExitSearch(int key) {
-        BlurSearch();
-        searchExitKey = key;
+    void BlurSearch() {
+        if (std::exchange(searchFocused, false)) EndSearchKeyboard();
     }
-    void ReleaseSearchKey() {
-        if (searchExitKey && (!zinput || !zinput->KeyPressed(searchExitKey))) searchExitKey = 0;
-    }
-    bool IsSearchExitKey(int key) const { return searchExitKey && key == searchExitKey; }
 
     void FocusSearch(oCNpcInventory& inv) {
-        searchFocused = true;
+        if (!std::exchange(searchFocused, true)) BeginSearchKeyboard();
         inv.SetHandleEventTop();
     }
 
@@ -1542,6 +1539,7 @@ bool InventoryAvailable() {
 bool CloseSession(bool reacquire = true) {
     std::unique_ptr<InventorySession> closing(std::exchange(session, nullptr));
     if (!closing) return false;
+    closing->panel.BlurSearch();
     if (!closing->trade.Pair().other) closing->panel.RememberPosition();
     return closing->StopMouse(reacquire);
 }
@@ -1743,21 +1741,89 @@ void InventoryHelpKey(oCNpcInventory& inv) {
     if (session->panel.IsHelpOpen()) inv.SetHandleEventTop();
 }
 
+InventorySearch::KeyboardCapture searchKeyboard;
+
+// G2A 2.6 fix. Ikarus MEM_KeyPressed reads this byte table directly, and
+// MEM_InsertKeyEvent inserts into this zCArray<int>. A handled event alone
+// therefore cannot hide the press from camera controls and scripts.
+auto& NativeKeyboardState() {
+    return *reinterpret_cast<InventorySearch::KeyboardCapture::KeyState*>(0x008D1678);
+}
+
+auto& NativeKeyQueue() {
+    return *reinterpret_cast<zCArray<int>*>(0x008D1D50);
+}
+
+bool PhysicalSearchKeyDown(int key, unsigned char state) {
+    const auto scan = static_cast<UINT>(key < 0x80 ? key : 0xE000 | (key & 0x7F));
+    const auto vk = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0));
+    return vk ? (GetAsyncKeyState(static_cast<int>(vk)) & 0x8000) != 0 : state != 0;
+}
+
+void MaskSearchKeyboard(zCInput_Win32& input, std::vector<int>* textKeys) {
+    using InventorySearch::KeyboardCapture;
+    const auto held = searchKeyboard.Mask(NativeKeyboardState(), PhysicalSearchKeyDown,
+        [&](int key) { input.KeyToggled(key); });
+    if (searchKeyboard.Blocks(input.m_iLastKey)
+        || (KeyboardCapture::IsKeyboard(input.m_iLastKey) && held[KeyboardCapture::ScanCode(input.m_iLastKey)])) {
+        input.m_iLastKey = 0;
+    }
+    auto& queue = NativeKeyQueue();
+    if (queue.parray && queue.numInArray > 0 && queue.numInArray <= queue.numAlloc) {
+        queue.numInArray = searchKeyboard.FilterQueue(queue.parray, queue.numInArray, held,
+            [&](int key) { if (textKeys) textKeys->push_back(key); });
+    }
+}
+
+void BeginSearchKeyboard() {
+    searchKeyboard.Begin();
+    if (zinput) MaskSearchKeyboard(*static_cast<zCInput_Win32*>(zinput), nullptr);
+}
+
+void EndSearchKeyboard() {
+    searchKeyboard.End([](int key, unsigned char state) {
+        return state != 0 || PhysicalSearchKeyDown(key, state);
+    });
+}
+
+void SearchTextKey(InventoryPanel& panel, oCNpcInventory& inv, int key) {
+    if (key == KEY_ESCAPE || key == KEY_RETURN || key == KEY_NUMPADENTER || key == KEY_TAB) {
+        panel.BlurSearch();
+        searchKeyboard.IgnoreUntilRelease(key);
+    } else {
+        panel.EditSearch(key, inv);
+    }
+}
+
+void __fastcall RouteSearchKeyboard(zCInput_Win32*, void*);
+auto SearchKeyboardHook = Union::CreateHook(
+    SIGNATURE_OF(&zCInput_Win32::ProcessInputEvents), &RouteSearchKeyboard, Union::HookType::Hook_Detours);
+
+void __fastcall RouteSearchKeyboard(zCInput_Win32* input, void* edx) {
+    if (input != zinput || !searchKeyboard.IsActive()) {
+        SearchKeyboardHook(input, edx);
+        return;
+    }
+    if (session && !InventoryMouse::HasFocus(hWndApp)) session->panel.BlurSearch();
+
+    // Preserve the native keyboard's previous physical state only while its
+    // producer runs, then hide it again before callbacks and scripts can poll.
+    searchKeyboard.BeforePoll(NativeKeyboardState());
+    SearchKeyboardHook(input, edx);
+    std::vector<int> textKeys;
+    MaskSearchKeyboard(*input, &textKeys);
+    for (int key : textKeys) {
+        if (!session || !player || !session->panel.IsSearchFocused()
+            || !PersonalInventory(&player->inventory2)) break;
+        SearchTextKey(session->panel, player->inventory2, key);
+    }
+}
+
 int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
+    if (searchKeyboard.Blocks(key)) return TRUE;
     if (IsLootInput(inv)) return HandleLootKey(key);
     if (!session || session->trade.Pair().other || !PersonalInventory(inv) || !zinput) return KeyHook(inv, edx, key);
     auto& panel = session->panel;
-    // Escape/Enter/Tab used to leave the search field must not also close
-    // the inventory, use an item, or switch categories on key repeat.
-    if (panel.IsSearchExitKey(key)) return TRUE;
-    if (panel.IsSearchFocused()) {
-        if (key == KEY_ESCAPE || key == KEY_RETURN || key == KEY_NUMPADENTER || key == KEY_TAB) {
-            panel.ExitSearch(key);
-        } else if (InventoryMouse::HasFocus(hWndApp)) {
-            panel.EditSearch(key, *inv);
-        }
-        return TRUE;
-    }
     if (key == KEY_F1) {
         InventoryHelpKey(*inv);
         return TRUE;
@@ -1775,6 +1841,7 @@ int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
     if (panel.QuantityKey(key, *inv)) return TRUE;
     if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
         panel.FocusSearch(*inv);
+        searchKeyboard.IgnoreUntilRelease(key);
         return TRUE;
     }
     const auto logical = zinput->GetFirstBindedLogicalKey(key);
@@ -1866,6 +1933,7 @@ auto HotbarKeyHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::HandleEvent), &HotbarKey, Union::HookType::Hook_Detours);
 
 int __fastcall HotbarKey(oCGame* game, void* edx, int key) {
+    if (game == ogame && searchKeyboard.Blocks(key)) return TRUE;
     if (key == KEY_F1 && InventoryAvailable() && game == ogame && session && player
         && !session->trade.Pair().other && PersonalInventory(&player->inventory2)) {
         if (!session->panel.IsSearchFocused()) InventoryHelpKey(player->inventory2);
@@ -1948,7 +2016,6 @@ auto PollHook = Union::CreateHook(
 void __cdecl PollInventory() {
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
-    if (session) session->panel.ReleaseSearchKey();
     if (!InventoryAvailable()) {
         if (AppearanceAvailable()) SyncHelmetAppearance();
         return;

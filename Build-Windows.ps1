@@ -6,7 +6,7 @@ $template = Join-Path $Workspace "union-plugin-template"
 $templateCommit = "42a8a0cb61a5390696cdbcfe1a918c9e1b25b6f8"
 $build = Join-Path $Workspace "compiled"
 $release = Join-Path $root "release"
-$pluginVersion = "0.1.66.0"
+$pluginVersion = "0.1.67.0"
 New-Item -ItemType Directory -Force -Path $Workspace, $release | Out-Null
 function Check($msg) { if ($LASTEXITCODE -ne 0) { throw "$msg (code $LASTEXITCODE)" } }
 if (!(Test-Path (Join-Path $template ".git"))) {
@@ -22,7 +22,7 @@ git -C $template checkout --detach --force $templateCommit
 Check "Failed to select pinned Union template"
 git -C $template submodule update --init --recursive
 Check "Failed to fetch Union dependencies"
-$sources = @("Plugin.ipp", "inventory_layout.hpp", "inventory_history.hpp", "inventory_search.hpp", "inventory_tracking.hpp", "inventory_archive.hpp", "inventory_armor.hpp", "inventory_hotbar.hpp", "inventory_trade.hpp", "inventory_trade_rules.hpp", "mouse_win32.hpp", "inventory_cursor.rc", "inventory_cursor.cur")
+$sources = @("Plugin.ipp", "inventory_layout.hpp", "inventory_history.hpp", "inventory_search.hpp", "inventory_search_input.hpp", "inventory_tracking.hpp", "inventory_archive.hpp", "inventory_armor.hpp", "inventory_hotbar.hpp", "inventory_trade.hpp", "inventory_trade_rules.hpp", "mouse_win32.hpp", "inventory_cursor.rc", "inventory_cursor.cur")
 foreach ($source in $sources) {
   Copy-Item (Join-Path $root "src/$source") (Join-Path $template "src/$source") -Force
 }

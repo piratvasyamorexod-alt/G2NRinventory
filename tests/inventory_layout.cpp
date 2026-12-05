@@ -1,6 +1,7 @@
 #include "../src/inventory_layout.hpp"
 #include "../src/inventory_history.hpp"
 #include "../src/inventory_search.hpp"
+#include "../src/inventory_search_input.hpp"
 #include "../src/inventory_trade_rules.hpp"
 
 #include <cassert>
@@ -11,6 +12,41 @@
 using namespace InventoryLayout;
 
 int main() {
+    {
+        using InventorySearch::KeyboardCapture;
+        constexpr int f = 0x21, enter = 0x1C, another = 0x20, mouse = 524;
+        KeyboardCapture capture;
+        KeyboardCapture::KeyState raw{};
+        KeyboardCapture::Keys physical;
+        const auto down = [&](int key, unsigned char) { return physical[key]; };
+        const auto drain = [](int) {};
+        std::vector<int> text;
+        const auto type = [&](int key) { text.push_back(key); };
+        capture.Begin();
+        raw[f] = raw[another] = raw[enter] = 1;
+        physical.set(f).set(another).set(enter);
+        int queue[]{f, mouse, another, enter};
+        auto withheld = capture.Mask(raw, down, drain);
+        assert(!raw[f] && !raw[another] && !raw[enter]);
+        assert(capture.FilterQueue(queue, 4, withheld, type) == 1 && queue[0] == mouse);
+        assert((text == std::vector<int>{f, another, enter}));
+        capture.End(down);
+        capture.IgnoreUntilRelease(enter);
+        assert(capture.Blocks(f) && capture.Blocks(enter) && !capture.Blocks(mouse));
+        capture.BeforePoll(raw);
+        assert(raw[f] && raw[enter]);
+        physical.reset(f).reset(enter);
+        raw[f] = raw[enter] = 0;
+        withheld = capture.Mask(raw, down, drain);
+        int released[]{f | 0x8000, mouse, enter, 0x22};
+        assert(capture.FilterQueue(released, 4, withheld, type) == 2);
+        assert(released[0] == mouse && released[1] == 0x22);
+        assert(!capture.Blocks(f) && !capture.Blocks(enter) && capture.Blocks(another));
+        physical.reset(another);
+        capture.Mask(raw, down, drain);
+        assert(!capture.IsActive());
+    }
+
     // Strings are engine bytes, not UTF-8: "Рунный шлем" and "ШЛЕМ".
     constexpr std::string_view helmet = "\xD0\xF3\xED\xED\xFB\xE9 \xF8\xEB\xE5\xEC";
     constexpr std::string_view query = "  \xD8\xCB\xC5\xCC  ";
