@@ -213,7 +213,7 @@ constexpr std::array<DamageLabel, NPC_ATR_MAX> AttributeLabels{{
 constexpr std::array<DamageLabel, CategoryCount> CategoryLabels{{
     {L"Последнее", "Recent"}, {L"Все", "All"}, {L"Оружие", "Weapons"}, {L"Броня", "Armor"}, {L"Снаряды", "Ammo"},
     {L"Магия", "Magic"}, {L"Зелья", "Potions"}, {L"Еда", "Food"}, {L"Записи", "Notes"},
-    {L"Разное", "Other"}, {L"На продажу", "For sale"}, {L"Украшения", "Jewelry"}
+    {L"Разное", "Other"}, {L"На продажу", "For sale"}, {L"Бижутерия", "Jewelry"}
 }};
 constexpr std::array<const char*, CategoryCount> CategoryTextures{
     "G2NRI_TAB_RECENT.TGA", "G2NRI_TAB_ALL.TGA", "G2NRI_TAB_WEAPONS.TGA", "G2NRI_TAB_ARMOR.TGA",
