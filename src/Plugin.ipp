@@ -2,6 +2,7 @@
 
 #include "inventory_layout.hpp"
 #include "inventory_history.hpp"
+#include "inventory_search.hpp"
 #include "inventory_archive.hpp"
 #include "inventory_trade_rules.hpp"
 #include "mouse_win32.hpp"
@@ -243,7 +244,7 @@ class InventoryPanel {
     zCView equippedMarker{0, 0, 8, 8};
     zCView upgradeMarker{0, 0, 8, 8};
     std::array<zCView, CategoryCount> tabIcons;
-    Box bounds, close, listBar, helpClose;
+    Box bounds, close, listBar, helpClose, searchBox, searchClear;
     InventoryLayout::FittedTabs tabs;
     Grid grid;
     std::vector<Entry> entries;
@@ -258,6 +259,10 @@ class InventoryPanel {
     oCItem* tooltipItem = nullptr;
     int tooltipInstance = -1, tooltipTop = 0, tooltipMaxTop = 0;
     bool useSelection = false, cyrillic = true;
+    std::string searchText;
+    bool searchFocused = false;
+    int searchExitKey = 0;
+    std::optional<InventoryPosition> beforeSearch;
     bool helpOpen = false;
     int helpTop = 0, helpLast = 0;
 
@@ -461,6 +466,48 @@ class InventoryPanel {
             Fill({x + i, y + i, stroke, stroke}, ink);
             Fill({x + diagonal - i, y + i, stroke, stroke}, ink);
         }
+    }
+
+    void DrawSearch(std::optional<POINT> point) {
+        const auto hovered = point && searchBox.Hit(point->x, point->y);
+        Fill(searchBox, 0xFF141710);
+        Frame(searchBox, searchFocused || hovered ? Bronze : Rule);
+        if (!searchText.empty()) {
+            Fill({searchClear.x, searchClear.y + 2, 1, searchClear.height - 4}, Rule);
+            DrawCloseButton(searchClear, point);
+        }
+        const int room = (searchText.empty() ? searchBox.Right() : searchClear.x) - searchBox.x - 12;
+        auto visible = searchText.empty() && !searchFocused ? Label(L"Поиск предметов (Ctrl+F)", "Find items (Ctrl+F)")
+                                                        : searchText;
+        if (searchFocused) {
+            if (cyrillic) Normalize(visible);
+            visible += '|';
+            while (visible.size() > 1 && Width(visible) > room) visible.erase(0, 1);
+        }
+        Text(searchBox.x + 6, searchBox.y + (searchBox.height - lineHeight) / 2,
+             std::move(visible), room, searchText.empty() && !searchFocused ? Bronze : Bright);
+    }
+
+    void ChangeSearch(std::string next, oCNpcInventory& inv) {
+        if (next == searchText) return;
+        const auto previous = InventorySearch::Trim(searchText);
+        const auto query = InventorySearch::Trim(next);
+        if (previous != query) {
+            if (previous.empty() && !query.empty()) beforeSearch = InventoryPosition{category, firstRow};
+            firstRow = tooltipTop = 0;
+            if (previous.empty() && !query.empty()) {
+                category = Category::All;
+            } else if (query.empty() && beforeSearch) {
+                category = beforeSearch->category;
+                firstRow = beforeSearch->firstRow;
+            }
+            selected = -1;
+            selectedItem = nullptr;
+            useSelection = false;
+        }
+        searchText = std::move(next);
+        if (InventorySearch::Trim(searchText).empty()) beforeSearch.reset();
+        Refresh(inv);
     }
 
     void DrawMarker(zCView& sprite, int x, int y, int size) {
@@ -786,8 +833,57 @@ class InventoryPanel {
 
 public:
     bool IsHelpOpen() const { return helpOpen; }
+    bool IsSearchFocused() const { return searchFocused; }
+    void BlurSearch() { searchFocused = false; }
+    void ExitSearch(int key) {
+        BlurSearch();
+        searchExitKey = key;
+    }
+    void ReleaseSearchKey() {
+        if (searchExitKey && (!zinput || !zinput->KeyPressed(searchExitKey))) searchExitKey = 0;
+    }
+    bool IsSearchExitKey(int key) const { return searchExitKey && key == searchExitKey; }
+
+    void FocusSearch(oCNpcInventory& inv) {
+        searchFocused = true;
+        inv.SetHandleEventTop();
+    }
+
+    void EditSearch(int key, oCNpcInventory& inv) {
+        auto next = searchText;
+        if (key == KEY_BACK) {
+            if (!next.empty()) next.pop_back();
+        } else if (key == KEY_DELETE) {
+            next.clear();
+        } else {
+            // HandleEvent receives a DirectInput scan code, not a character.
+            // Translate on the game thread using the active Windows keyboard layout.
+            if (key <= 0 || key >= 0x80) return;
+            BYTE state[256]{};
+            if (!GetKeyboardState(state)) return;
+            if ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return;
+            if (GetAsyncKeyState(VK_SHIFT) & 0x8000) state[VK_SHIFT] |= 0x80;
+            else state[VK_SHIFT] &= 0x7F;
+            const auto layout = GetKeyboardLayout(0);
+            const auto scan = static_cast<UINT>(key);
+            const auto vk = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout);
+            if (!vk) return;
+            wchar_t letters[8]{};
+            // Don't alter the game's Windows dead-key buffer.
+            const int count = ToUnicodeEx(vk, scan, state, letters, 8, 4, layout);
+            for (int i = 0; i < count && i < 8 && next.size() < 64; ++i) {
+                if (letters[i] < L' ' || letters[i] == 0x7F) continue;
+                char byte = 0;
+                BOOL substituted = FALSE;
+                if (WideCharToMultiByte(1251, WC_NO_BEST_FIT_CHARS, &letters[i], 1, &byte, 1, nullptr, &substituted)
+                    && !substituted) next.push_back(byte);
+            }
+        }
+        ChangeSearch(std::move(next), inv);
+    }
 
     void ToggleHelp() {
+        BlurSearch();
         helpOpen = !helpOpen;
         helpClose = {};
         helpTop = helpLast = 0;
@@ -810,6 +906,8 @@ public:
             "Click or Enter to use. Hover to see item details.");
         add(L"Колесо листает вещи. Shift + колесо листает длинную подсказку.",
             "Wheel scrolls items. Shift + wheel scrolls long tooltips.");
+        add(L"Ctrl+F или щелчок по строке - поиск по имени. Enter или Esc - выйти из строки. Delete - очистить.",
+            "Ctrl+F or click the field to search by name. Enter or Esc leaves the field. Delete clears it.");
         add(L"Щелчок по вкладке или Tab меняет категорию. Стрелки выбирают предмет.",
             "Click a tab or press Tab to change category. Arrows select an item.");
         add(L"Shift + ЛКМ откладывает вещь на продажу или возвращает её из вкладки «На продажу».",
@@ -913,7 +1011,8 @@ public:
         const int width = (std::max)(430, 7 * (target + gap) - gap + 2 * inset + scrollWidth);
         const int w = (std::min)(screen->psizex - 2 * margin, width);
         tabs = InventoryLayout::FitCategoryTabs(w - 2 * inset, CategoryTabHeight(), true);
-        const int bodyTop = inset + lineHeight + 4 + tabs.height + 7;
+        const int searchHeight = lineHeight + 6;
+        const int bodyTop = inset + lineHeight + 5 + searchHeight + 5 + tabs.height + 7;
         const int footerSpace = inset + lineHeight + 11;
         const int hotbarTop = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey).bounds.y - gap - 3;
         const int available = (std::min)(screen->psizey * 77 / 100, hotbarTop - inset);
@@ -929,7 +1028,9 @@ public:
         const int top = bounds.y + inset;
         const int closeWidth = lineHeight + 8;
         close = {bounds.Right() - inset - closeWidth, top, closeWidth, lineHeight};
-        tabs.MoveBy(bounds.x + inset, top + lineHeight + 4);
+        searchBox = {bounds.x + inset, close.Bottom() + 5, w - 2 * inset, searchHeight};
+        searchClear = {searchBox.Right() - searchHeight, searchBox.y, searchHeight, searchHeight};
+        tabs.MoveBy(bounds.x + inset, searchBox.Bottom() + 5);
         listBar = {grid.area.Right(), grid.area.y, scrollWidth, grid.area.height};
     }
 
@@ -942,6 +1043,7 @@ public:
         std::array<bool, InventoryHistory::History::MaximumRecent> recentSeen{};
         std::map<int, int> remainingSale, ownedForSale;
         bool foundCyrillic = false;
+        const auto query = InventorySearch::Trim(searchText);
         for (auto* node = inv.contents->GetNextInList(); node; node = node->GetNextInList()) {
             auto* item = node->GetData();
             const int index = static_cast<int>(nativeItems.size());
@@ -973,7 +1075,7 @@ public:
             }
             const bool matches = category == Category::All || category == categoryOfItem || (category == Category::Recent && recent);
             const int amount = category == Category::Sale ? forSale : matches ? available : 0;
-            if (amount > 0) {
+            if (amount > 0 && (query.empty() || InventorySearch::Matches(item->name.ToChar(), query))) {
                 entries.push_back({index, categoryOfItem, categoryOfItem == Category::Weapons ? WeaponDamage(*item) : 0, rank, amount});
             }
         }
@@ -1018,7 +1120,7 @@ public:
         Refresh(inv);
     }
 
-    void RememberPosition() const { lastInventoryPosition = {category, firstRow}; }
+    void RememberPosition() const { lastInventoryPosition = beforeSearch.value_or(InventoryPosition{category, firstRow}); }
 
     void MoveSelection(int dx, int dy, oCNpcInventory& inv) {
         useSelection = true;
@@ -1079,6 +1181,12 @@ public:
             return Command::None;
         }
         if (close.Hit(p.x, p.y)) return Command::Close;
+        if (searchBox.Hit(p.x, p.y)) {
+            if (!searchText.empty() && searchClear.Hit(p.x, p.y)) ChangeSearch({}, inv);
+            FocusSearch(inv);
+            return Command::None;
+        }
+        BlurSearch();
         if (HelpButton(HelpLabel()).Hit(p.x, p.y)) {
             ToggleHelp();
             inv.SetHandleEventTop();
@@ -1133,7 +1241,9 @@ public:
         Text(amountX, close.y, InventoryLayout::FormatGold(wallet), close.x - amountX, Bright);
         DrawCloseButton(close, point);
         Fill({left, close.Bottom() + 1, bounds.width - 2 * inset, 1}, Rule);
-        DrawTabs(tabs, category, counts, itemMenu || quantity || dragging ? std::nullopt : point);
+        const auto uiPoint = itemMenu || quantity || dragging ? std::nullopt : point;
+        DrawSearch(uiPoint);
+        DrawTabs(tabs, category, counts, uiPoint);
         Fill({left, grid.area.y - 3, bounds.width - 2 * inset, 1}, Rule);
         const int first = firstRow * grid.columns, slots = grid.columns * grid.rows;
         for (int slot = 0; slot < slots; ++slot) {
@@ -1148,6 +1258,10 @@ public:
             if (amount > 1) {
                 Text(cell.x + 3, cell.Bottom() - lineHeight, std::to_string(amount), cell.width - 7, Bright, true);
             }
+        }
+        if (entries.empty() && !InventorySearch::Trim(searchText).empty()) {
+            const auto message = Label(L"Ничего не найдено", "No items found");
+            Text(grid.area.x, grid.area.y + 6, message, grid.area.width - 6, Bronze);
         }
         ScrollBar(listBar, grid.rows, (static_cast<int>(entries.size()) + grid.columns - 1) / grid.columns, firstRow);
         const auto helpLabel = HelpLabel();
@@ -1240,6 +1354,7 @@ class InventorySession {
             // The focus message already discarded old events. If focus is
             // back, any newly buffered clicks belong to the active window.
             if (!focused) events.Discard();
+            panel.BlurSearch();
             panel.DragQuantity(std::nullopt, false);
             trade.DragQuantity(std::nullopt, false);
             pressedItem.reset();
@@ -1337,6 +1452,10 @@ public:
                 panel.CancelItemMenu();
                 return Command::None;
             }
+            if (panel.IsSearchFocused()) {
+                panel.BlurSearch();
+                return Command::None;
+            }
             if (!panel.IsPickingQuantity()) {
                 const int slot = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey).Hit(right->x, right->y);
                 if (slot >= 0) {
@@ -1366,6 +1485,7 @@ public:
             pressedItem.reset();
             if (!shift) {
                 if (auto* item = panel.PressSource(*click)) {
+                    panel.BlurSearch();
                     pressedItem = Press{item, item->GetInstance(), {click->x, click->y}};
                 }
             }
@@ -1627,6 +1747,17 @@ int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
     if (IsLootInput(inv)) return HandleLootKey(key);
     if (!session || session->trade.Pair().other || !PersonalInventory(inv) || !zinput) return KeyHook(inv, edx, key);
     auto& panel = session->panel;
+    // Escape/Enter/Tab used to leave the search field must not also close
+    // the inventory, use an item, or switch categories on key repeat.
+    if (panel.IsSearchExitKey(key)) return TRUE;
+    if (panel.IsSearchFocused()) {
+        if (key == KEY_ESCAPE || key == KEY_RETURN || key == KEY_NUMPADENTER || key == KEY_TAB) {
+            panel.ExitSearch(key);
+        } else if (InventoryMouse::HasFocus(hWndApp)) {
+            panel.EditSearch(key, *inv);
+        }
+        return TRUE;
+    }
     if (key == KEY_F1) {
         InventoryHelpKey(*inv);
         return TRUE;
@@ -1642,6 +1773,10 @@ int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
         return TRUE;
     }
     if (panel.QuantityKey(key, *inv)) return TRUE;
+    if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
+        panel.FocusSearch(*inv);
+        return TRUE;
+    }
     const auto logical = zinput->GetFirstBindedLogicalKey(key);
     if (key == KEY_ESCAPE) {
         player->CloseInventory();
@@ -1733,7 +1868,7 @@ auto HotbarKeyHook = Union::CreateHook(
 int __fastcall HotbarKey(oCGame* game, void* edx, int key) {
     if (key == KEY_F1 && InventoryAvailable() && game == ogame && session && player
         && !session->trade.Pair().other && PersonalInventory(&player->inventory2)) {
-        InventoryHelpKey(player->inventory2);
+        if (!session->panel.IsSearchFocused()) InventoryHelpKey(player->inventory2);
         return TRUE;
     }
     if (!InventoryAvailable() || key < KEY_F1 || key > KEY_F10 || game != ogame || history.Hotbar()[key - KEY_F1] < 0
@@ -1813,6 +1948,7 @@ auto PollHook = Union::CreateHook(
 void __cdecl PollInventory() {
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
+    if (session) session->panel.ReleaseSearchKey();
     if (!InventoryAvailable()) {
         if (AppearanceAvailable()) SyncHelmetAppearance();
         return;

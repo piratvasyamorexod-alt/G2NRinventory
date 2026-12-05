@@ -1,5 +1,6 @@
 #include "../src/inventory_layout.hpp"
 #include "../src/inventory_history.hpp"
+#include "../src/inventory_search.hpp"
 #include "../src/inventory_trade_rules.hpp"
 
 #include <cassert>
@@ -10,6 +11,18 @@
 using namespace InventoryLayout;
 
 int main() {
+    // Strings are engine bytes, not UTF-8: "Рунный шлем" and "ШЛЕМ".
+    constexpr std::string_view helmet = "\xD0\xF3\xED\xED\xFB\xE9 \xF8\xEB\xE5\xEC";
+    constexpr std::string_view query = "  \xD8\xCB\xC5\xCC  ";
+    assert(InventorySearch::Matches(helmet, InventorySearch::Trim(query)));
+    assert(InventorySearch::Matches("Rusty Sword", "sWoRd"));
+    assert(InventorySearch::Matches("\xC6\xB8\xEB\xF2\xFB\xE9", "\xC6\xC5\xCB")); // Жёлтый / ЖЕЛ
+    assert(InventorySearch::Matches("\xA8" "123", "\xE5" "123"));
+    assert(!InventorySearch::Matches(helmet, "sword"));
+    assert(!InventorySearch::Matches("Bow", "Bows"));
+    assert(!InventorySearch::Matches("", "a"));
+    assert(InventorySearch::Matches(helmet, InventorySearch::Trim("    ")));
+    assert(InventorySearch::Trim("  rusty sword  ") == "rusty sword");
     assert(FormatGold(0) == "0");
     assert(FormatGold(999) == "999");
     assert(FormatGold(1000) == "1 000");
