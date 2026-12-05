@@ -12,7 +12,18 @@
 namespace InventoryLayout {
 
 inline constexpr int HotbarSlots = 10;
-enum class Category { Recent, All, Weapons, Armor, Ammo, Magic, Potions, Supplies, Documents, Other, Sale, Count };
+enum class Category { Recent, All, Weapons, Armor, Ammo, Magic, Potions, Supplies, Documents, Other, Sale, Jewelry, Count };
+
+inline constexpr std::array<Category, static_cast<int>(Category::Count)> CategoryDisplayOrder{
+    Category::Recent, Category::All, Category::Weapons, Category::Armor, Category::Ammo, Category::Magic,
+    Category::Jewelry, Category::Potions, Category::Supplies, Category::Documents, Category::Other, Category::Sale
+};
+
+inline Category NextCategory(Category current) {
+    const auto index = std::find(CategoryDisplayOrder.begin(), CategoryDisplayOrder.end(), current)
+        - CategoryDisplayOrder.begin();
+    return CategoryDisplayOrder[(index + 1) % CategoryDisplayOrder.size()];
+}
 
 inline std::string FormatGold(std::int64_t amount) {
     auto digits = std::to_string(amount);
@@ -155,22 +166,24 @@ struct FittedTabs {
 };
 
 inline FittedTabs FitCategoryTabs(int width, int rowHeight, bool hero) {
-    const int first = static_cast<int>(hero ? Category::Recent : Category::All);
-    const int end = static_cast<int>(hero ? Category::Count : Category::Sale);
+    const int first = hero ? 0 : 1;
+    const int end = static_cast<int>(CategoryDisplayOrder.size()) - (hero ? 0 : 1);
     const int count = end - first;
-    const int columns = std::clamp(width / rowHeight, 1, count);
-    const int rows = (count + columns - 1) / columns;
-    const int perRow = (count + rows - 1) / rows;
     FittedTabs tabs;
-    for (int start = first; start < end; start += perRow) {
-        const int columnsHere = (std::min)(perRow, end - start);
-        for (int i = 0; i < columnsHere; ++i) {
-            const int left = width * i / columnsHere;
-            tabs.cells[start + i] = {left, tabs.height, width * (i + 1) / columnsHere - left, rowHeight};
-        }
-        tabs.height += rowHeight;
+    tabs.height = rowHeight;
+    for (int i = 0; i < count; ++i) {
+        const int left = width * i / count;
+        const auto category = CategoryDisplayOrder[first + i];
+        tabs.cells[static_cast<int>(category)] = {left, 0, width * (i + 1) / count - left, rowHeight};
     }
     return tabs;
+}
+
+inline int PairTabBandHeight(int paneWidth, int rowHeight) {
+    // Keep the grid footprint on narrow two-pane windows that previously wrapped the tabs.
+    constexpr int previousHeroTabs = static_cast<int>(Category::Sale) + 1;
+    const int oldColumns = std::clamp(paneWidth / rowHeight, 1, previousHeroTabs);
+    return rowHeight * ((previousHeroTabs + oldColumns - 1) / oldColumns);
 }
 
 struct Entry {

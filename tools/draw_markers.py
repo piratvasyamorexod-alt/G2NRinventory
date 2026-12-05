@@ -132,6 +132,12 @@ def make_icon(kind):
         stroke([(17, 12), (25, 12), (28, 15), (28, 25), (25, 28),
                 (17, 28), (14, 25), (14, 15), (17, 12)])
         stroke([(18, 16), (24, 16), (18, 24), (24, 24), (18, 16)])
+    elif kind == "JEWELRY":
+        stroke([(9, 14), (7, 17), (7, 22), (10, 26), (14, 28), (18, 28),
+                (22, 26), (25, 22), (25, 17), (23, 14)])
+        stroke([(11, 18), (11, 21), (13, 23), (16, 24), (19, 23), (21, 21), (21, 18)])
+        stroke([(7, 8), (11, 3), (21, 3), (25, 8), (16, 17), (7, 8), (25, 8)])
+        stroke([(13, 4), (12, 8), (16, 17), (20, 8), (19, 4)])
     elif kind == "POTIONS":
         stroke([(12, 8), (12, 4), (20, 4), (20, 8)])
         stroke([(11, 8), (21, 8)])
@@ -199,5 +205,6 @@ if __name__ == "__main__":
     ):
         write_texture(kind, make_badge(kind, rim, highlight))
     write_texture("COIN", make_icon("COIN"))
-    for kind in ("RECENT", "ALL", "WEAPONS", "ARMOR", "AMMO", "MAGIC", "POTIONS", "SUPPLIES", "DOCUMENTS", "OTHER", "SALE"):
+    for kind in ("RECENT", "ALL", "WEAPONS", "ARMOR", "AMMO", "MAGIC", "JEWELRY", "POTIONS",
+                 "SUPPLIES", "DOCUMENTS", "OTHER", "SALE"):
         write_texture(f"TAB_{kind}", make_icon(kind))

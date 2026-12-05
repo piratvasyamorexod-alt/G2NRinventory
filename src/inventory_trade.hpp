@@ -346,7 +346,7 @@ public:
         const int pane = (width - 5 * pad) / 2;
         sides[0].tabs = InventoryLayout::FitCategoryTabs(pane, CategoryTabHeight(), false);
         sides[1].tabs = InventoryLayout::FitCategoryTabs(pane, CategoryTabHeight(), true);
-        const int tabsHeight = (std::max)(sides[0].tabs.height, sides[1].tabs.height);
+        const int tabsHeight = InventoryLayout::PairTabBandHeight(pane, CategoryTabHeight());
         const int chrome = 4 * h + 4 * pad + tabsHeight + gap;
         auto grid = InventoryLayout::MakeGrid({0, 0, pane, screen->psizey * 78 / 100 - chrome}, target, gap);
         const int panelX = (screen->psizex - width) / 2;
@@ -365,7 +365,7 @@ public:
             grid.area.x = x + i * (pane + 3 * pad);
             grid.area.y = tabsTop + tabsHeight + gap;
             sides[i].grid = grid;
-            sides[i].tabs.MoveBy(grid.area.x, tabsTop);
+            sides[i].tabs.MoveBy(grid.area.x, tabsTop + (tabsHeight - sides[i].tabs.height) / 2);
             sides[i].firstRow = std::clamp(sides[i].firstRow, 0, grid.LastRow(static_cast<int>(sides[i].items.size())));
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
         }

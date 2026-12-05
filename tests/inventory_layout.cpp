@@ -262,26 +262,38 @@ int main() {
     assert(vertical.MovedBy(9, 6));
     assert(!vertical.MovedBy(9, 8));
 
-    const int rowHeight = 32;
+    static_assert(static_cast<int>(Category::Magic) == 5 && static_cast<int>(Category::Sale) == 10);
+    assert(NextCategory(Category::Magic) == Category::Jewelry);
+    assert(NextCategory(Category::Jewelry) == Category::Potions);
+    assert(NextCategory(Category::Sale) == Category::Recent);
+    assert(PairTabBandHeight(205, 26) == 52);
+    assert(PairTabBandHeight(483, 33) == 33);
     for (const bool hero : {true, false}) {
-        for (const int width : {487, 336, 195}) {
+        for (const auto viewport : {Box{0, 0, 565, 33}, Box{0, 0, 414, 26}, Box{0, 0, 205, 26}}) {
+            const int width = viewport.width, rowHeight = viewport.height;
             auto layout = FitCategoryTabs(width, rowHeight, hero);
-            assert(layout.height == (width == 195 || (hero && width == 336) ? 2 : 1) * rowHeight);
+            assert(layout.height == rowHeight);
             layout.MoveBy(12, 70);
             int covered = 0;
-            for (int i = 0; i < static_cast<int>(Category::Count); ++i) {
-                const auto category = static_cast<Category>(i);
-                const auto cell = layout.cells[i];
+            for (const auto category : CategoryDisplayOrder) {
+                const auto cell = layout.cells[static_cast<int>(category)];
                 if (!hero && (category == Category::Recent || category == Category::Sale)) {
                     assert(cell.width == 0);
                     continue;
                 }
-                assert(cell.width >= rowHeight && cell.Right() <= width + 12);
-                covered += cell.width * cell.height;
+                const int count = hero ? 12 : 10;
+                assert(cell.x == 12 + covered && cell.y == 70 && cell.height == rowHeight);
+                assert(cell.width >= width / count && cell.width <= (width + count - 1) / count);
+                covered += cell.width;
                 assert(layout.Hit(cell.x, cell.y) == category);
                 assert(layout.Hit(cell.Right() - 1, cell.Bottom() - 1) == category);
             }
-            assert(covered == width * layout.height);
+            const auto jewelry = layout.cells[static_cast<int>(Category::Jewelry)];
+            assert(jewelry.x == layout.cells[static_cast<int>(Category::Magic)].Right());
+            assert(jewelry.Right() == layout.cells[static_cast<int>(Category::Potions)].x);
+            assert(layout.Hit(12, 70) == (hero ? Category::Recent : Category::All));
+            assert(layout.Hit(11 + width, 70) == (hero ? Category::Sale : Category::Other));
+            assert(covered == width);
             assert(!layout.Hit(12 + width, 70));
             assert(!layout.Hit(12, 70 + layout.height));
         }

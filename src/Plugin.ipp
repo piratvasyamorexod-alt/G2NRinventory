@@ -41,6 +41,7 @@ constexpr int CategoryCount = static_cast<int>(Category::Count);
 
 Category Classify(const oCItem& item) {
     if (item.flags & ITM_FLAG_SHIELD) return Category::Armor;
+    if (item.flags & (ITM_FLAG_RING | ITM_FLAG_AMULET)) return Category::Jewelry;
     if (item.mainflag & (ITM_CAT_NF | ITM_CAT_FF)) return Category::Weapons;
     if (item.mainflag & ITM_CAT_ARMOR) return Category::Armor;
     if (item.mainflag & ITM_CAT_MUN) return Category::Ammo;
@@ -212,12 +213,12 @@ constexpr std::array<DamageLabel, NPC_ATR_MAX> AttributeLabels{{
 constexpr std::array<DamageLabel, CategoryCount> CategoryLabels{{
     {L"Последнее", "Recent"}, {L"Все", "All"}, {L"Оружие", "Weapons"}, {L"Броня", "Armor"}, {L"Снаряды", "Ammo"},
     {L"Магия", "Magic"}, {L"Зелья", "Potions"}, {L"Еда", "Food"}, {L"Записи", "Notes"},
-    {L"Разное", "Other"}, {L"На продажу", "For sale"}
+    {L"Разное", "Other"}, {L"На продажу", "For sale"}, {L"Украшения", "Jewelry"}
 }};
 constexpr std::array<const char*, CategoryCount> CategoryTextures{
     "G2NRI_TAB_RECENT.TGA", "G2NRI_TAB_ALL.TGA", "G2NRI_TAB_WEAPONS.TGA", "G2NRI_TAB_ARMOR.TGA",
     "G2NRI_TAB_AMMO.TGA", "G2NRI_TAB_MAGIC.TGA", "G2NRI_TAB_POTIONS.TGA", "G2NRI_TAB_SUPPLIES.TGA",
-    "G2NRI_TAB_DOCUMENTS.TGA", "G2NRI_TAB_OTHER.TGA", "G2NRI_TAB_SALE.TGA"
+    "G2NRI_TAB_DOCUMENTS.TGA", "G2NRI_TAB_OTHER.TGA", "G2NRI_TAB_SALE.TGA", "G2NRI_TAB_JEWELRY.TGA"
 };
 
 struct InventoryPosition {
@@ -1106,16 +1107,17 @@ public:
         }
     }
 
-    void ChangeCategory(int delta, oCNpcInventory& inv) {
-        const int next = (static_cast<int>(category) + delta + CategoryCount) % CategoryCount;
-        if (next == static_cast<int>(category)) return;
-        category = static_cast<Category>(next);
+    void ChangeCategory(Category next, oCNpcInventory& inv) {
+        if (next == category) return;
+        category = next;
         firstRow = tooltipTop = 0;
         selected = -1;
         selectedItem = nullptr;
         useSelection = true;
         Refresh(inv);
     }
+
+    void CycleCategory(oCNpcInventory& inv) { ChangeCategory(InventoryLayout::NextCategory(category), inv); }
 
     void RememberPosition() const { lastInventoryPosition = beforeSearch.value_or(InventoryPosition{category, firstRow}); }
 
@@ -1190,7 +1192,7 @@ public:
             return Command::None;
         }
         if (const auto tab = tabs.Hit(p.x, p.y)) {
-            ChangeCategory(static_cast<int>(*tab) - static_cast<int>(category), inv);
+            ChangeCategory(*tab, inv);
             return Command::None;
         }
         if (listBar.Hit(p.x, p.y)) {
@@ -1853,7 +1855,7 @@ int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
     if (key >= MIN_MOUSE_BTNS && key < MAX_MOUSE_BTNS) return TRUE;
     if ((logical == zLOGICKEY_ACTION || logical == zLOGICKEY_SMOVE) && !panel.SelectNative(*inv)) return TRUE;
     switch (key) {
-    case KEY_TAB: panel.ChangeCategory(1, *inv); return TRUE;
+    case KEY_TAB: panel.CycleCategory(*inv); return TRUE;
     case KEY_RETURN:
     case KEY_NUMPADENTER: UseSelected(*inv); return TRUE;
     case KEY_LEFT: panel.MoveSelection(-1, 0, *inv); return TRUE;
