@@ -522,9 +522,13 @@ class InventoryPanel {
 
     static int MarkerSize(Box cell) { return std::clamp(cell.width / 3, 13, 24); }
 
-    void DrawMissingVisualName(oCItem& item, int amount, Box cell) {
-        const int amountSpace = amount > 1 ? Width(std::to_string(amount)) : 0;
-        Text(cell.x + 4, cell.Bottom() - lineHeight, item.name.ToChar(), cell.width - 10 - amountSpace);
+    void DrawGridItem(oCItem& item, zCWorld* world, Category kind, int amount, Box cell) {
+        Place(preview, {cell.x + 3, cell.y + 4, cell.width - 6, cell.height - 9});
+        const bool previewReady = DrawItemPreview(item, world, preview);
+        // Texture readiness cannot tell whether the engine actually drew a model.
+        if (previewReady && kind != Category::Supplies) return;
+        const int nameY = (std::max)(cell.y + 2, cell.Bottom() - (amount > 1 ? 2 : 1) * lineHeight);
+        Text(cell.x + 4, nameY, item.name.ToChar(), cell.width - 8);
     }
 
     void DrawItemMarkers(oCItem& item, Box cell, bool upgrade) {
@@ -1277,8 +1281,7 @@ public:
             auto* item = Item(first + slot);
             if (!item) continue;
             const auto cell = grid.Cell(slot);
-            Place(preview, {cell.x + 3, cell.y + 4, cell.width - 6, cell.height - 9});
-            if (!DrawItemPreview(*item, inv.rndWorld, preview)) DrawMissingVisualName(*item, Amount(first + slot), cell);
+            DrawGridItem(*item, inv.rndWorld, entries[first + slot].category, Amount(first + slot), cell);
         }
         oCItem::SetLightingSwell(TRUE);
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
