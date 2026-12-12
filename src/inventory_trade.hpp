@@ -81,6 +81,11 @@ class TradePanel {
         int firstRow = 0;
     };
     struct Choice { int side, index; };
+    struct PurchaseOrigin {
+        Box cell;
+        int viewportWidth, viewportHeight;
+        std::string name;
+    };
     struct Deal {
         bool buy, bulk, reserved;
         std::vector<Lot> lots;
@@ -90,14 +95,13 @@ class TradePanel {
         bool started = false;
         bool dragging = false, typing = false, replaceText = false;
         std::string digits;
-        Box purchaseOrigin{};
-        int purchaseWidth = 0, purchaseHeight = 0;
+        std::optional<PurchaseOrigin> purchaseOrigin;
     };
     struct FlyingPurchase {
-        Box origin;
-        int instance, viewportWidth, viewportHeight;
+        PurchaseOrigin origin;
+        int instance;
         std::int64_t amount;
-        std::uint64_t started;
+        std::optional<std::uint64_t> started;
     };
 
     InventoryPanel& ui;
@@ -172,15 +176,6 @@ class TradePanel {
         }
         const bool reserved = !buy && sides[choice.side].category == Category::Sale;
         deal.emplace(Deal{buy, false, reserved, {{slot->item, slot->item->GetInstance(), limit, slot->price}}});
-        if (pair.shop && buy) {
-            const auto& side = sides[0];
-            const int offset = choice.index - side.firstRow * side.grid.columns;
-            if (offset >= 0 && offset < side.grid.columns * side.grid.rows) {
-                deal->purchaseOrigin = side.grid.Cell(offset);
-                deal->purchaseWidth = screen->psizex;
-                deal->purchaseHeight = screen->psizey;
-            }
-        }
         status.clear();
         if (loot && limit == 1) Confirm();
     }
@@ -199,11 +194,30 @@ class TradePanel {
         Confirm();
     }
 
+    std::optional<PurchaseOrigin> CapturePurchaseOrigin(const Lot& lot) {
+        // Mouse and keyboard both refresh the stock before confirming. Use the current viewport.
+        Layout();
+        const auto& side = sides[0];
+        const int first = side.firstRow * side.grid.columns;
+        const int visible = side.grid.columns * side.grid.rows;
+        for (int offset = 0; offset < visible; ++offset) {
+            const auto* slot = Item({0, first + offset});
+            if (!slot) break;
+            if (slot->item == lot.item && slot->item->GetInstance() == lot.instance) {
+                return PurchaseOrigin{side.grid.Cell(offset), screen->psizex, screen->psizey,
+                    slot->item->name.ToChar()};
+            }
+        }
+        return std::nullopt;
+    }
+
     void Confirm() {
         if (!deal || deal->started) return;
         if (!deal->bulk) {
             if (deal->typing && deal->digits.empty()) return;
-            deal->lots.front().amount = Quantity();
+            auto& lot = deal->lots.front();
+            lot.amount = Quantity();
+            if (pair.shop && deal->buy) deal->purchaseOrigin = CapturePurchaseOrigin(lot);
         }
         deal->started = true;
     }
@@ -269,7 +283,9 @@ class TradePanel {
         return static_cast<int>((std::min)(std::int64_t(lot.amount), moved));
     }
 
-    void Finish(bool interrupted = false) {
+    using TransferResult = InventoryTrade::TransferResult;
+
+    void Finish(TransferResult result) {
         if (!deal->moved) {
             status = pair.IsLoot() ? ui.Label(L"Предметы не перенесены", "No items transferred")
                                    : ui.Label(L"Обмен не состоялся", "No items transferred");
@@ -278,15 +294,11 @@ class TradePanel {
                                   : TransferLabel(L"Куплено", "Bought", L"Продано", "Sold");
             status += "  " + std::to_string(deal->moved);
             if (pair.shop) status += std::string("    ") + (deal->gold >= 0 ? "+" : "") + std::to_string(deal->gold);
-            if (interrupted) status += ui.Label(L"  Частично", "  Partial");
+            if (result != TransferResult::Completed) status += ui.Label(L"  Частично", "  Partial");
         }
-        if (InventoryTrade::ShowPurchaseFlight(pair.shop != nullptr, deal->buy, deal->moved, deal->purchaseOrigin)
-            && !deal->lots.empty() && pair.IsActive()) {
-            // TransferOne measured the amount received in the hero inventory.
-            // One flight per confirmed stack, never a pointer to a moved item.
-            if (flights.size() == 3) flights.erase(flights.begin());
-            flights.push_back({deal->purchaseOrigin, deal->lots.front().instance, deal->purchaseWidth,
-                deal->purchaseHeight, deal->moved, GetTickCount64()});
+        if (deal->purchaseOrigin && InventoryTrade::ShowPurchaseFlight(pair.shop != nullptr, deal->buy,
+                result, deal->moved, deal->purchaseOrigin->cell) && pair.IsActive()) {
+            flights.push_back({std::move(*deal->purchaseOrigin), deal->lots.front().instance, deal->moved, std::nullopt});
         }
         deal.reset();
     }
@@ -296,16 +308,17 @@ class TradePanel {
         const auto now = GetTickCount64();
         const Box viewport{0, 0, screen->psizex, screen->psizey};
         flights.erase(std::remove_if(flights.begin(), flights.end(), [&](const FlyingPurchase& flight) {
-            return now - flight.started >= InventoryTrade::PurchaseFlightMs
-                || flight.viewportWidth != viewport.width || flight.viewportHeight != viewport.height;
+            return (flight.started && now - *flight.started >= InventoryTrade::PurchaseFlightMs)
+                || flight.origin.viewportWidth != viewport.width || flight.origin.viewportHeight != viewport.height;
         }), flights.end());
         if (flights.empty() || !pair.IsActive() || !pair.hero->contents) return;
-        ui.textView.ClrPrintwin();
         const auto alpha = zrenderer->GetAlphaBlendSource();
+        const auto lightingSwell = oCItem::GetLightingSwell();
         oCItem::SetLightingSwell(FALSE);
-        for (const auto& flight : flights) {
-            const auto at = InventoryTrade::SamplePurchaseFlight(flight.origin, sides[1].grid.area, viewport,
-                now - flight.started);
+        for (auto& flight : flights) {
+            if (!flight.started) flight.started = now;
+            const auto at = InventoryTrade::SamplePurchaseFlight(flight.origin.cell, sides[1].grid.area, viewport,
+                now - *flight.started);
             if (!at || at->width < 10 || at->height < 10) continue;
             oCItem* item = nullptr;
             for (auto* node = pair.hero->contents->GetNextInList(); node; node = node->GetNextInList()) {
@@ -315,22 +328,31 @@ class TradePanel {
                     break;
                 }
             }
-            if (!item) continue;
             zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
             ui.Fill(*at, 0xFF292D1E);
             ui.Frame(*at, Bronze);
             zrenderer->SetAlphaBlendSource(alpha);
-            Place(ui.preview, {at->x + 2, at->y + 2, at->width - 4, at->height - 4});
-            const bool rendered = DrawItemPreview(*item, pair.hero->rndWorld, ui.preview);
-            if (!rendered && at->height >= 2 * ui.lineHeight)
-                ui.DrawMissingVisualName(*item, 1, *at);
-            if (flight.amount > 1 && at->height >= ui.lineHeight + 4)
-                ui.Text(at->x + 3, at->Bottom() - ui.lineHeight, "x" + std::to_string(flight.amount),
-                    at->width - 6, Bright, true);
+            bool rendered = false;
+            if (item) {
+                Place(ui.preview, {at->x + 2, at->y + 2, at->width - 4, at->height - 4});
+                rendered = DrawItemPreview(*item, pair.hero->rndWorld, ui.preview);
+            }
+
+            const int h = ui.lineHeight;
+            if (at->height < h + 4) continue;
+            const int width = at->width - 6;
+            const auto count = "x" + std::to_string(flight.amount);
+            const bool showCount = flight.amount > 1 && ui.Width(count) <= width;
+            const int y = at->Bottom() - h - 2;
+            if (showCount) ui.Text(at->x + 3, y, count, width, Bright, true);
+            if (!rendered && (!showCount || at->height >= 2 * h + 4)) {
+                ui.Text(at->x + 3, showCount ? y - h : y, flight.origin.name, width);
+            }
+            zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+            ui.textView.DrawItems();
+            ui.textView.ClrPrintwin();
         }
-        oCItem::SetLightingSwell(TRUE);
-        zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
-        ui.textView.DrawItems();
+        oCItem::SetLightingSwell(lightingSwell);
         zrenderer->SetAlphaBlendSource(alpha);
     }
 
@@ -533,13 +555,13 @@ public:
         for (int i = 0; i < transfersPerFrame && deal->current < deal->lots.size(); ++i) {
             auto& lot = deal->lots[deal->current];
             if (const int moved = TransferOne(lot)) lot.amount -= moved;
-            else if (!deal->bulk) { Finish(true); return; }
+            else if (!deal->bulk) { Finish(TransferResult::Interrupted); return; }
             else { ++deal->current; continue; }
             if (lot.amount == 0) ++deal->current;
         }
         if (deal->current == deal->lots.size()) {
             const bool remaining = std::any_of(deal->lots.begin(), deal->lots.end(), [](const Lot& lot) { return lot.amount > 0; });
-            Finish(remaining);
+            Finish(remaining ? TransferResult::Interrupted : TransferResult::Completed);
         }
     }
 
@@ -561,7 +583,7 @@ public:
             }
             return false;
         }
-        if (header.close.Hit(point.x, point.y)) return true;
+        if (header.close.Hit(point.x, point.y)) return Back();
         for (int i = 0; i < 2; ++i) {
             auto& side = sides[i];
             if (const auto category = side.tabs.Hit(point.x, point.y)) {
@@ -591,8 +613,11 @@ public:
     }
 
     bool Back() {
-        if (!deal) return true;
-        if (deal->started) Finish(true);
+        if (!deal) {
+            flights.clear();
+            return true;
+        }
+        if (deal->started) Finish(TransferResult::Cancelled);
         else deal.reset();
         return false;
     }
@@ -739,12 +764,17 @@ public:
             }
         }
         zrenderer->SetAlphaBlendSource(alpha);
-        if (deal) {
+        if (deal || !flights.empty()) {
             zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
             ui.textView.DrawItems();
             ui.textView.ClrPrintwin();
-            DrawDeal(point);
             zrenderer->SetAlphaBlendSource(alpha);
+            DrawPurchaseFlights();
+            if (deal) {
+                zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+                DrawDeal(point);
+                zrenderer->SetAlphaBlendSource(alpha);
+            }
         }
         ui.textView.DrawItems();
         if (hover) {
@@ -758,7 +788,6 @@ public:
             ui.DrawTooltip(nullptr, 0, std::nullopt);
             if (point && !deal && !ui.DrawTabTooltip(sides[0].tabs, *point)) ui.DrawTabTooltip(sides[1].tabs, *point);
         }
-        DrawPurchaseFlights();
         ui.DrawCursor(point);
     }
 };

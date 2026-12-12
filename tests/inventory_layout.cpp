@@ -14,12 +14,14 @@ using namespace InventoryLayout;
 int main() {
     {
         using namespace InventoryTrade;
-        const Box origin{100, 160, 72, 72}, inventory{500, 140, 400, 450}, screen{0, 0, 1000, 650};
-        assert(!ShowPurchaseFlight(false, true, 3, origin)); // Loot or theft.
-        assert(!ShowPurchaseFlight(true, false, 3, origin)); // Sale.
-        assert(!ShowPurchaseFlight(true, true, 0, origin)); // Cancelled or failed.
-        assert(!ShowPurchaseFlight(true, true, 3, {})); // Unknown source.
-        assert(ShowPurchaseFlight(true, true, 3, origin));
+        const Box origin{100, 160, 72, 72}, inventory{500, 60, 400, 272}, screen{0, 0, 1000, 650};
+        assert(!ShowPurchaseFlight(false, true, TransferResult::Completed, 3, origin));
+        assert(!ShowPurchaseFlight(true, false, TransferResult::Completed, 3, origin));
+        assert(!ShowPurchaseFlight(true, true, TransferResult::Interrupted, 0, origin));
+        assert(!ShowPurchaseFlight(true, true, TransferResult::Cancelled, 3, origin));
+        assert(!ShowPurchaseFlight(true, true, TransferResult::Completed, 3, {}));
+        assert(ShowPurchaseFlight(true, true, TransferResult::Completed, 3, origin));
+        assert(ShowPurchaseFlight(true, true, TransferResult::Interrupted, 2, origin));
         const auto first = SamplePurchaseFlight(origin, inventory, screen, 0);
         const auto middle = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs / 2);
         const auto last = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs * 9 / 10);
@@ -27,6 +29,9 @@ int main() {
         assert(middle && middle->x > first->x && middle->y < first->y && middle->width < first->width);
         assert(last && last->x > middle->x && last->width < middle->width);
         assert(last->x + last->width / 2 >= inventory.x && last->Right() <= inventory.Right());
+        const auto otherRow = SamplePurchaseFlight({origin.x, origin.y + 144, origin.width, origin.height},
+            inventory, screen, PurchaseFlightMs * 9 / 10);
+        assert(otherRow && std::abs(otherRow->y - last->y) <= 5);
         assert(!SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs));
         assert(!SamplePurchaseFlight(origin, {}, screen, 0));
         const auto top = SamplePurchaseFlight({0, 0, 72, 72}, {500, 0, 400, 400}, screen, 100);

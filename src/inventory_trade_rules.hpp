@@ -14,8 +14,12 @@ namespace InventoryTrade {
 
 inline constexpr std::uint64_t PurchaseFlightMs = 280;
 
-inline bool ShowPurchaseFlight(bool merchant, bool buying, std::int64_t received, InventoryLayout::Box source) {
-    return merchant && buying && received > 0 && source.width > 0 && source.height > 0;
+enum class TransferResult { Completed, Interrupted, Cancelled };
+
+inline bool ShowPurchaseFlight(bool merchant, bool buying, TransferResult result, std::int64_t received,
+    InventoryLayout::Box source) {
+    return merchant && buying && result != TransferResult::Cancelled && received > 0
+        && source.width > 0 && source.height > 0;
 }
 
 // A visual hint only: the destination is inside the inventory pane, not a slot.
@@ -35,10 +39,8 @@ inline std::optional<InventoryLayout::Box> SamplePurchaseFlight(InventoryLayout:
     const auto mix = [movement](double a, double b) { return a + (b - a) * movement; };
     const auto x0 = source.x + source.width * 0.5;
     const auto y0 = source.y + source.height * 0.5;
-    const auto x1 = destinationPane.x + (std::min)(source.width / 2, destinationPane.width / 2);
-    const auto yInset = (std::min)(source.height / 2, destinationPane.height / 2);
-    const auto y1 = std::clamp(y0, double(destinationPane.y + yInset),
-        double(destinationPane.Bottom() - yInset));
+    const auto x1 = destinationPane.x + (std::min)(12, destinationPane.width / 2);
+    const auto y1 = destinationPane.y + destinationPane.height * 0.5;
     const auto arc = (std::min)(42.0, source.height * 0.55) * 4.0 * t * (1.0 - t);
     return InventoryLayout::Box{
         std::clamp(static_cast<int>(std::lround(mix(x0, x1) - width * 0.5)), viewport.x, viewport.Right() - width),
