@@ -1,5 +1,7 @@
 #pragma once
 
+#include "inventory_layout.hpp"
+
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -9,6 +11,41 @@
 #include <string_view>
 
 namespace InventoryTrade {
+
+inline constexpr std::uint64_t PurchaseFlightMs = 280;
+
+inline bool ShowPurchaseFlight(bool merchant, bool buying, std::int64_t received, InventoryLayout::Box source) {
+    return merchant && buying && received > 0 && source.width > 0 && source.height > 0;
+}
+
+// A visual hint only: the destination is inside the inventory pane, not a slot.
+inline std::optional<InventoryLayout::Box> SamplePurchaseFlight(InventoryLayout::Box source,
+    InventoryLayout::Box destinationPane, InventoryLayout::Box viewport, std::uint64_t elapsed) {
+    if (elapsed >= PurchaseFlightMs || source.width <= 0 || source.height <= 0
+        || destinationPane.width <= 0 || destinationPane.height <= 0) return std::nullopt;
+    const auto t = static_cast<double>(elapsed) / PurchaseFlightMs;
+    const auto movement = t * t * (3.0 - 2.0 * t);
+    const auto shrink = 1.0 - t * t;
+    const auto scale = [shrink](int length) {
+        return (std::max)(1, static_cast<int>(std::lround(length * shrink)));
+    };
+    const int width = scale(source.width), height = scale(source.height);
+    if (width > viewport.width || height > viewport.height || width < 4 || height < 4)
+        return std::nullopt;
+    const auto mix = [movement](double a, double b) { return a + (b - a) * movement; };
+    const auto x0 = source.x + source.width * 0.5;
+    const auto y0 = source.y + source.height * 0.5;
+    const auto x1 = destinationPane.x + (std::min)(source.width / 2, destinationPane.width / 2);
+    const auto yInset = (std::min)(source.height / 2, destinationPane.height / 2);
+    const auto y1 = std::clamp(y0, double(destinationPane.y + yInset),
+        double(destinationPane.Bottom() - yInset));
+    const auto arc = (std::min)(42.0, source.height * 0.55) * 4.0 * t * (1.0 - t);
+    return InventoryLayout::Box{
+        std::clamp(static_cast<int>(std::lround(mix(x0, x1) - width * 0.5)), viewport.x, viewport.Right() - width),
+        std::clamp(static_cast<int>(std::lround(mix(y0, y1) - arc - height * 0.5)), viewport.y, viewport.Bottom() - height),
+        width, height};
+}
+
 
 template<std::size_t Count>
 inline std::int64_t ProtectionTotal(const int (&protection)[Count]) {

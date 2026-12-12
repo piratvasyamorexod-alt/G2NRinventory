@@ -13,6 +13,27 @@ using namespace InventoryLayout;
 
 int main() {
     {
+        using namespace InventoryTrade;
+        const Box origin{100, 160, 72, 72}, inventory{500, 140, 400, 450}, screen{0, 0, 1000, 650};
+        assert(!ShowPurchaseFlight(false, true, 3, origin)); // Loot or theft.
+        assert(!ShowPurchaseFlight(true, false, 3, origin)); // Sale.
+        assert(!ShowPurchaseFlight(true, true, 0, origin)); // Cancelled or failed.
+        assert(!ShowPurchaseFlight(true, true, 3, {})); // Unknown source.
+        assert(ShowPurchaseFlight(true, true, 3, origin));
+        const auto first = SamplePurchaseFlight(origin, inventory, screen, 0);
+        const auto middle = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs / 2);
+        const auto last = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs * 9 / 10);
+        assert(first && first->x == origin.x && first->y == origin.y && first->width == origin.width);
+        assert(middle && middle->x > first->x && middle->y < first->y && middle->width < first->width);
+        assert(last && last->x > middle->x && last->width < middle->width);
+        assert(last->x + last->width / 2 >= inventory.x && last->Right() <= inventory.Right());
+        assert(!SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs));
+        assert(!SamplePurchaseFlight(origin, {}, screen, 0));
+        const auto top = SamplePurchaseFlight({0, 0, 72, 72}, {500, 0, 400, 400}, screen, 100);
+        assert(top && top->y >= 0 && top->Right() <= screen.Right());
+    }
+
+    {
         using InventorySearch::KeyboardCapture;
         constexpr int f = 0x21, enter = 0x1C, another = 0x20, mouse = 524;
         KeyboardCapture capture;
