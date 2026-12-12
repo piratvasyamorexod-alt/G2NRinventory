@@ -84,7 +84,6 @@ class TradePanel {
     struct PurchaseOrigin {
         Box cell;
         int viewportWidth, viewportHeight;
-        std::string name;
     };
     struct Deal {
         bool buy, bulk, reserved;
@@ -99,7 +98,6 @@ class TradePanel {
     };
     struct FlyingPurchase {
         PurchaseOrigin origin;
-        int instance;
         std::int64_t amount;
         std::optional<std::uint64_t> started;
     };
@@ -204,8 +202,7 @@ class TradePanel {
             const auto* slot = Item({0, first + offset});
             if (!slot) break;
             if (slot->item == lot.item && slot->item->GetInstance() == lot.instance) {
-                return PurchaseOrigin{side.grid.Cell(offset), screen->psizex, screen->psizey,
-                    slot->item->name.ToChar()};
+                return PurchaseOrigin{side.grid.Cell(offset), screen->psizex, screen->psizey};
             }
         }
         return std::nullopt;
@@ -298,62 +295,35 @@ class TradePanel {
         }
         if (deal->purchaseOrigin && InventoryTrade::ShowPurchaseFlight(pair.shop != nullptr, deal->buy,
                 result, deal->moved, deal->purchaseOrigin->cell) && pair.IsActive()) {
-            flights.push_back({std::move(*deal->purchaseOrigin), deal->lots.front().instance, deal->moved, std::nullopt});
+            flights.push_back({*deal->purchaseOrigin, deal->moved, std::nullopt});
         }
         deal.reset();
     }
 
     void DrawPurchaseFlights() {
-        if (flights.empty()) return;
+        if (!pair.shop || flights.empty()) return;
         const auto now = GetTickCount64();
         const Box viewport{0, 0, screen->psizex, screen->psizey};
         flights.erase(std::remove_if(flights.begin(), flights.end(), [&](const FlyingPurchase& flight) {
             return (flight.started && now - *flight.started >= InventoryTrade::PurchaseFlightMs)
                 || flight.origin.viewportWidth != viewport.width || flight.origin.viewportHeight != viewport.height;
         }), flights.end());
-        if (flights.empty() || !pair.IsActive() || !pair.hero->contents) return;
-        const auto alpha = zrenderer->GetAlphaBlendSource();
-        const auto lightingSwell = oCItem::GetLightingSwell();
-        oCItem::SetLightingSwell(FALSE);
+        if (!pair.IsActive()) return;
+
+        // This pass uses the flat UI only. Draw() flushes the amount with its usual text pass.
         for (auto& flight : flights) {
             if (!flight.started) flight.started = now;
             const auto at = InventoryTrade::SamplePurchaseFlight(flight.origin.cell, sides[1].grid.area, viewport,
                 now - *flight.started);
             if (!at || at->width < 10 || at->height < 10) continue;
-            oCItem* item = nullptr;
-            for (auto* node = pair.hero->contents->GetNextInList(); node; node = node->GetNextInList()) {
-                auto* owned = node->GetData();
-                if (owned && owned->amount > 0 && owned->GetInstance() == flight.instance) {
-                    item = owned;
-                    break;
-                }
-            }
-            zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
             ui.Fill(*at, 0xFF292D1E);
             ui.Frame(*at, Bronze);
-            zrenderer->SetAlphaBlendSource(alpha);
-            bool rendered = false;
-            if (item) {
-                Place(ui.preview, {at->x + 2, at->y + 2, at->width - 4, at->height - 4});
-                rendered = DrawItemPreview(*item, pair.hero->rndWorld, ui.preview);
-            }
-
-            const int h = ui.lineHeight;
-            if (at->height < h + 4) continue;
-            const int width = at->width - 6;
             const auto count = "x" + std::to_string(flight.amount);
-            const bool showCount = flight.amount > 1 && ui.Width(count) <= width;
-            const int y = at->Bottom() - h - 2;
-            if (showCount) ui.Text(at->x + 3, y, count, width, Bright, true);
-            if (!rendered && (!showCount || at->height >= 2 * h + 4)) {
-                ui.Text(at->x + 3, showCount ? y - h : y, flight.origin.name, width);
+            const int width = at->width - 6;
+            if (at->height >= ui.lineHeight + 4 && ui.Width(count) <= width) {
+                ui.Text(at->x + 3, at->Bottom() - ui.lineHeight - 2, count, width, Bright, true);
             }
-            zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
-            ui.textView.DrawItems();
-            ui.textView.ClrPrintwin();
         }
-        oCItem::SetLightingSwell(lightingSwell);
-        zrenderer->SetAlphaBlendSource(alpha);
     }
 
     std::string TransferLabel(const wchar_t* toRu, const char* toEn, const wchar_t* fromRu, const char* fromEn) {
@@ -761,18 +731,14 @@ public:
                 }
             }
         }
+        DrawPurchaseFlights();
         zrenderer->SetAlphaBlendSource(alpha);
-        if (deal || !flights.empty()) {
+        if (deal) {
             zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
             ui.textView.DrawItems();
             ui.textView.ClrPrintwin();
+            DrawDeal(point);
             zrenderer->SetAlphaBlendSource(alpha);
-            DrawPurchaseFlights();
-            if (deal) {
-                zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
-                DrawDeal(point);
-                zrenderer->SetAlphaBlendSource(alpha);
-            }
         }
         ui.textView.DrawItems();
         if (hover) {
