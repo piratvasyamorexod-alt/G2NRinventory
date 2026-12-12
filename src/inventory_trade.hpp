@@ -746,8 +746,8 @@ public:
                 const auto* entry = Item({i, first + slot});
                 if (!entry) continue;
                 const auto cell = side.grid.Cell(slot);
-                ui.DrawGridItem(*entry->item, pair.Side(i).rndWorld, entry->entry.category,
-                    entry->entry.quantity, cell);
+                Place(ui.preview, {cell.x + 3, cell.y + 4, cell.width - 6, cell.height - 9});
+                DrawItemPreview(*entry->item, pair.Side(i).rndWorld, ui.preview);
             }
         }
         oCItem::SetLightingSwell(TRUE);
