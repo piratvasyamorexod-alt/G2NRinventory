@@ -70,7 +70,12 @@ void TakeFromNpc(oCItemContainer& source, oCItem* expected);
 
 class TradePanel {
     struct Slot { oCItem* item; int price; Entry entry; bool upgrade; };
-    struct Lot { oCItem* item; int instance, amount, price; };
+    struct Lot {
+        oCItem* item;
+        int instance, amount, price;
+        Box flightOrigin{};
+        std::int64_t received = 0;
+    };
     struct Side {
         Grid grid;
         InventoryLayout::FittedTabs tabs;
@@ -81,10 +86,6 @@ class TradePanel {
         int firstRow = 0;
     };
     struct Choice { int side, index; };
-    struct PurchaseOrigin {
-        Box cell;
-        int viewportWidth, viewportHeight;
-    };
     struct Deal {
         bool buy, bulk, reserved;
         std::vector<Lot> lots;
@@ -94,10 +95,11 @@ class TradePanel {
         bool started = false;
         bool dragging = false, typing = false, replaceText = false;
         std::string digits;
-        std::optional<PurchaseOrigin> purchaseOrigin;
+        int flightWidth = 0, flightHeight = 0;
     };
-    struct FlyingPurchase {
-        PurchaseOrigin origin;
+    struct FlyingTransfer {
+        Box origin;
+        int viewportWidth, viewportHeight;
         std::int64_t amount;
         std::optional<std::uint64_t> started;
     };
@@ -113,7 +115,7 @@ class TradePanel {
     std::optional<Deal> deal;
     std::optional<Choice> keyboard;
     std::string status;
-    std::vector<FlyingPurchase> flights;
+    std::vector<FlyingTransfer> flights;
 
     int SellPrice(oCViewDialogTrade& dialog, oCItem& item) const {
         if (item.GetInstance() == currency || (item.flags & ITM_FLAG_ACTIVE)) return 0;
@@ -192,20 +194,34 @@ class TradePanel {
         Confirm();
     }
 
-    std::optional<PurchaseOrigin> CapturePurchaseOrigin(const Lot& lot) {
-        // Mouse and keyboard both refresh the stock before confirming. Use the current viewport.
+    void CaptureTransferOrigins() {
+        // Snapshot the source before any transfer can shrink or reorder the list.
         Layout();
+        deal->flightWidth = screen->psizex;
+        deal->flightHeight = screen->psizey;
         const auto& side = sides[0];
-        const int first = side.firstRow * side.grid.columns;
-        const int visible = side.grid.columns * side.grid.rows;
-        for (int offset = 0; offset < visible; ++offset) {
-            const auto* slot = Item({0, first + offset});
-            if (!slot) break;
-            if (slot->item == lot.item && slot->item->GetInstance() == lot.instance) {
-                return PurchaseOrigin{side.grid.Cell(offset), screen->psizex, screen->psizey};
+        std::map<const oCItem*, Lot*> byItem;
+        for (auto& lot : deal->lots) byItem.emplace(lot.item, &lot);
+
+        const int first = deal->bulk ? 0 : side.firstRow * side.grid.columns;
+        const int end = deal->bulk ? static_cast<int>(side.items.size())
+            : (std::min)(static_cast<int>(side.items.size()), first + side.grid.columns * side.grid.rows);
+        for (int index = first; index < end; ++index) {
+            const auto& slot = side.items[index];
+            const auto found = byItem.find(slot.item);
+            if (found != byItem.end() && slot.item->GetInstance() == found->second->instance) {
+                found->second->flightOrigin = InventoryTrade::TransferFlightOrigin(
+                    side.grid, side.firstRow, index, deal->bulk);
             }
         }
-        return std::nullopt;
+        if (deal->bulk) {
+            int hidden = 0;
+            for (auto& lot : deal->lots) {
+                if (lot.flightOrigin.width == 0) {
+                    lot.flightOrigin = InventoryTrade::TransferFlightOrigin(side.grid, side.firstRow, -1, true, hidden++);
+                }
+            }
+        }
     }
 
     void Confirm() {
@@ -214,8 +230,8 @@ class TradePanel {
             if (deal->typing && deal->digits.empty()) return;
             auto& lot = deal->lots.front();
             lot.amount = Quantity();
-            if (pair.shop && deal->buy) deal->purchaseOrigin = CapturePurchaseOrigin(lot);
         }
+        if (deal->buy && (pair.shop || pair.CanTakeAll())) CaptureTransferOrigins();
         deal->started = true;
     }
 
@@ -223,7 +239,7 @@ class TradePanel {
         return deal->typing ? InventoryLayout::QuantityFromText(deal->digits, deal->lots.front().amount) : deal->amount;
     }
 
-    int TransferOne(const Lot& lot) {
+    int TransferOne(Lot& lot) {
         if (!pair.IsActive()) return 0;
         auto& inv = *pair.hero;
         auto& source = pair.Side(deal->buy ? 0 : 1);
@@ -276,6 +292,7 @@ class TradePanel {
             history.SetForSale(lot.instance, reserved - static_cast<int>((std::min)(std::int64_t(reserved), moved)));
         }
         deal->moved += moved;
+        lot.received += moved;
         if (pair.shop) deal->gold += Count(inv, currency) - gold;
         return static_cast<int>((std::min)(std::int64_t(lot.amount), moved));
     }
@@ -293,27 +310,32 @@ class TradePanel {
             if (pair.shop) status += std::string("    ") + (deal->gold >= 0 ? "+" : "") + std::to_string(deal->gold);
             if (result != TransferResult::Completed) status += ui.Label(L"  Частично", "  Partial");
         }
-        if (deal->purchaseOrigin && InventoryTrade::ShowPurchaseFlight(pair.shop != nullptr, deal->buy,
-                result, deal->moved, deal->purchaseOrigin->cell) && pair.IsActive()) {
-            flights.push_back({*deal->purchaseOrigin, deal->moved, std::nullopt});
+        if (deal->flightWidth && deal->moved && pair.IsActive()) {
+            // A completed batch queues each received stack once, for the same first draw.
+            for (const auto& lot : deal->lots) {
+                if (InventoryTrade::ShowTransferFlight(result, lot.received, lot.flightOrigin)) {
+                    flights.push_back({lot.flightOrigin, deal->flightWidth, deal->flightHeight,
+                        lot.received, std::nullopt});
+                }
+            }
         }
         deal.reset();
     }
 
-    void DrawPurchaseFlights() {
-        if (!pair.shop || flights.empty()) return;
+    void DrawTransferFlights() {
+        if (flights.empty()) return;
         const auto now = GetTickCount64();
         const Box viewport{0, 0, screen->psizex, screen->psizey};
-        flights.erase(std::remove_if(flights.begin(), flights.end(), [&](const FlyingPurchase& flight) {
-            return (flight.started && now - *flight.started >= InventoryTrade::PurchaseFlightMs)
-                || flight.origin.viewportWidth != viewport.width || flight.origin.viewportHeight != viewport.height;
+        flights.erase(std::remove_if(flights.begin(), flights.end(), [&](const FlyingTransfer& flight) {
+            return (flight.started && now - *flight.started >= InventoryTrade::TransferFlightMs)
+                || flight.viewportWidth != viewport.width || flight.viewportHeight != viewport.height;
         }), flights.end());
         if (!pair.IsActive()) return;
 
         // This pass uses the flat UI only. Draw() flushes the amount with its usual text pass.
         for (auto& flight : flights) {
             if (!flight.started) flight.started = now;
-            const auto at = InventoryTrade::SamplePurchaseFlight(flight.origin.cell, sides[1].grid.area, viewport,
+            const auto at = InventoryTrade::SampleTransferFlight(flight.origin, sides[1].grid.area, viewport,
                 now - *flight.started);
             if (!at || at->width < 10 || at->height < 10) continue;
             ui.Fill(*at, 0xFF292D1E);
@@ -731,7 +753,7 @@ public:
                 }
             }
         }
-        DrawPurchaseFlights();
+        DrawTransferFlights();
         zrenderer->SetAlphaBlendSource(alpha);
         if (deal) {
             zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);

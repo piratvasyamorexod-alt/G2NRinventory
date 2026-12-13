@@ -12,22 +12,32 @@
 
 namespace InventoryTrade {
 
-inline constexpr std::uint64_t PurchaseFlightMs = 280;
+inline constexpr std::uint64_t TransferFlightMs = 280;
 
 enum class TransferResult { Completed, Interrupted, Cancelled };
 
-inline bool ShowPurchaseFlight(bool merchant, bool buying, TransferResult result, std::int64_t received,
-    InventoryLayout::Box source) {
-    return merchant && buying && result != TransferResult::Cancelled && received > 0
-        && source.width > 0 && source.height > 0;
+inline bool ShowTransferFlight(TransferResult result, std::int64_t received, InventoryLayout::Box source) {
+    return result != TransferResult::Cancelled && received > 0 && source.width > 0 && source.height > 0;
+}
+
+inline InventoryLayout::Box TransferFlightOrigin(const InventoryLayout::Grid& grid, int firstRow,
+    int index, bool bulk, int hidden = 0) {
+    if (index < 0) {
+        // Use the top edge of the source pane for stacks hidden by the active category.
+        return bulk ? grid.Cell(grid.columns - 1 - hidden % grid.columns) : InventoryLayout::Box{};
+    }
+    const int row = index / grid.columns - firstRow;
+    if (!bulk && (row < 0 || row >= grid.rows)) return {};
+    // Project off-screen rows to the closest visible edge without changing scroll.
+    return grid.Cell(std::clamp(row, 0, grid.rows - 1) * grid.columns + index % grid.columns);
 }
 
 // A visual hint only: the destination is inside the inventory pane, not a slot.
-inline std::optional<InventoryLayout::Box> SamplePurchaseFlight(InventoryLayout::Box source,
+inline std::optional<InventoryLayout::Box> SampleTransferFlight(InventoryLayout::Box source,
     InventoryLayout::Box destinationPane, InventoryLayout::Box viewport, std::uint64_t elapsed) {
-    if (elapsed >= PurchaseFlightMs || source.width <= 0 || source.height <= 0
+    if (elapsed >= TransferFlightMs || source.width <= 0 || source.height <= 0
         || destinationPane.width <= 0 || destinationPane.height <= 0) return std::nullopt;
-    const auto t = static_cast<double>(elapsed) / PurchaseFlightMs;
+    const auto t = static_cast<double>(elapsed) / TransferFlightMs;
     const auto movement = t * t * (3.0 - 2.0 * t);
     const auto shrink = 1.0 - t * t;
     const auto scale = [shrink](int length) {

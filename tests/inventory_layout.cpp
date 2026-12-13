@@ -15,26 +15,36 @@ int main() {
     {
         using namespace InventoryTrade;
         const Box origin{100, 160, 72, 72}, inventory{500, 60, 400, 272}, screen{0, 0, 1000, 650};
-        assert(!ShowPurchaseFlight(false, true, TransferResult::Completed, 3, origin));
-        assert(!ShowPurchaseFlight(true, false, TransferResult::Completed, 3, origin));
-        assert(!ShowPurchaseFlight(true, true, TransferResult::Interrupted, 0, origin));
-        assert(!ShowPurchaseFlight(true, true, TransferResult::Cancelled, 3, origin));
-        assert(!ShowPurchaseFlight(true, true, TransferResult::Completed, 3, {}));
-        assert(ShowPurchaseFlight(true, true, TransferResult::Completed, 3, origin));
-        assert(ShowPurchaseFlight(true, true, TransferResult::Interrupted, 2, origin));
-        const auto first = SamplePurchaseFlight(origin, inventory, screen, 0);
-        const auto middle = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs / 2);
-        const auto last = SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs * 9 / 10);
+        assert(!ShowTransferFlight(TransferResult::Interrupted, 0, origin));
+        assert(!ShowTransferFlight(TransferResult::Cancelled, 3, origin));
+        assert(!ShowTransferFlight(TransferResult::Completed, 3, {}));
+        assert(ShowTransferFlight(TransferResult::Completed, 3, origin));
+        assert(ShowTransferFlight(TransferResult::Interrupted, 2, origin));
+        const Grid grid{{100, 160, 300, 148}, 4, 2, 4, 72};
+        const auto firstStack = TransferFlightOrigin(grid, 1, 4, true);
+        const auto secondStack = TransferFlightOrigin(grid, 1, 5, true);
+        assert(firstStack.x == origin.x && firstStack.y == origin.y);
+        assert(TransferFlightOrigin(grid, 1, 5, false).x == secondStack.x);
+        assert(TransferFlightOrigin(grid, 1, 0, false).width == 0);
+        assert(TransferFlightOrigin(grid, 1, 0, true).y == grid.area.y);
+        assert(TransferFlightOrigin(grid, 1, 35, true).Bottom() == grid.area.Bottom());
+        assert(TransferFlightOrigin(grid, 1, -1, true).Right() == grid.area.Right());
+        assert(TransferFlightOrigin(grid, 1, -1, true, 1).x < TransferFlightOrigin(grid, 1, -1, true).x);
+        const auto second = SampleTransferFlight(secondStack, inventory, screen, 0);
+        assert(second && second->x == secondStack.x && second->x > firstStack.x);
+        const auto first = SampleTransferFlight(firstStack, inventory, screen, 0);
+        const auto middle = SampleTransferFlight(origin, inventory, screen, TransferFlightMs / 2);
+        const auto last = SampleTransferFlight(origin, inventory, screen, TransferFlightMs * 9 / 10);
         assert(first && first->x == origin.x && first->y == origin.y && first->width == origin.width);
         assert(middle && middle->x > first->x && middle->y < first->y && middle->width < first->width);
         assert(last && last->x > middle->x && last->width < middle->width);
         assert(last->x + last->width / 2 >= inventory.x && last->Right() <= inventory.Right());
-        const auto otherRow = SamplePurchaseFlight({origin.x, origin.y + 144, origin.width, origin.height},
-            inventory, screen, PurchaseFlightMs * 9 / 10);
+        const auto otherRow = SampleTransferFlight({origin.x, origin.y + 144, origin.width, origin.height},
+            inventory, screen, TransferFlightMs * 9 / 10);
         assert(otherRow && std::abs(otherRow->y - last->y) <= 5);
-        assert(!SamplePurchaseFlight(origin, inventory, screen, PurchaseFlightMs));
-        assert(!SamplePurchaseFlight(origin, {}, screen, 0));
-        const auto top = SamplePurchaseFlight({0, 0, 72, 72}, {500, 0, 400, 400}, screen, 100);
+        assert(!SampleTransferFlight(origin, inventory, screen, TransferFlightMs));
+        assert(!SampleTransferFlight(origin, {}, screen, 0));
+        const auto top = SampleTransferFlight({0, 0, 72, 72}, {500, 0, 400, 400}, screen, 100);
         assert(top && top->y >= 0 && top->Right() <= screen.Right());
     }
 
