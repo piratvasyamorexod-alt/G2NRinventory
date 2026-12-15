@@ -40,7 +40,11 @@ int main() {
     if (!Attach(reinterpret_cast<void***>(&device))) return 2;
     const auto acq = reinterpret_cast<Operation>(mouse.table[7]);
     if (acq(&mouse) != E_ACCESSDENIED || GetLastError() != 1234 || acq(&keyboard) != E_ACCESSDENIED) return 3;
-    if (reinterpret_cast<Operation>(mouse.table[8])(&mouse) != S_FALSE) return 4;
+    HRESULT result{};
+    if (!ReleaseCurrent(reinterpret_cast<void***>(&device), result) || result != S_FALSE) return 4;
+    device = nullptr;
+    if (ReleaseCurrent(reinterpret_cast<void***>(&device), result)) return 9;
+    device = &mouse;
     HWND window = reinterpret_cast<HWND>(123);
     if (reinterpret_cast<Cooperative>(mouse.table[13])(&mouse, window, 5) != E_INVALIDARG) return 5;
     Detach();
@@ -57,5 +61,10 @@ int main() {
         || data.find("di_cooperative hr=0x80070057") == data.npos
         || data.find("coop_flags=0x5") == data.npos
         || data.find("mapped=1:40,70 software=1") == data.npos) return 8;
+    // No observer is required for the entry handoff to reach a replaced device.
+    Device replacement{slots};
+    device = &replacement;
+    if (!ReleaseCurrent(reinterpret_cast<void***>(&device), result) || result != S_FALSE || releaseCalls != 2)
+        return 10;
     return 0;
 }

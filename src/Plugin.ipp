@@ -1307,6 +1307,18 @@ void ApplyMouseAcquisition() {
     reinterpret_cast<int(__cdecl*)()>(0x004D3D30)();
 }
 
+constexpr std::uintptr_t GothicMouseDeviceAddress = 0x008D1D70;
+
+void ReleaseMouseForInventory() {
+    HRESULT result{};
+    const bool called = MouseTrace::DirectInput::ReleaseCurrent(
+        reinterpret_cast<void***>(GothicMouseDeviceAddress), result);
+    const bool fallback = !called || FAILED(result);
+    MouseTrace::Log("entry_unacquire", "called=%d hr=0x%08lX native_fallback=%d flag=%d",
+        called, static_cast<unsigned long>(result), fallback, TraceMouseFlag());
+    if (fallback) ApplyMouseAcquisition();
+}
+
 class InventorySession {
     InventoryMouse::MouseEvents events;
     InventoryMouse::InventoryPointer cursor;
@@ -1369,7 +1381,7 @@ class InventorySession {
             restoreMouse = zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0;
             if (restoreMouse) {
                 zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);
-                ApplyMouseAcquisition();
+                ReleaseMouseForInventory();
             }
             cursor.Enter(window, client, std::exchange(center, false));
             leftHeld = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -2024,7 +2036,7 @@ auto PollHook = Union::CreateHook(
 
 void __cdecl PollInventory() {
     if (InventoryAvailable())
-        MouseTrace::DirectInput::Attach(reinterpret_cast<void***>(0x008D1D70));
+        MouseTrace::DirectInput::Attach(reinterpret_cast<void***>(GothicMouseDeviceAddress));
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
     if (!InventoryAvailable()) {

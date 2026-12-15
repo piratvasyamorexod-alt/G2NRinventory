@@ -32,3 +32,12 @@ assert transfer.index("TakeFromNpc(source, selected)") < transfer.index("lot.rec
 assert transfer.index("source.TransferItem(") < transfer.index("lot.received += moved;")
 assert transfer.index("shop->OnTransferRight(1)") < transfer.index("lot.received += moved;")
 assert transfer.index("if (moved <= 0) return 0;") < transfer.index("lot.received += moved;")
+
+# The entry uses the actual DirectInput mouse once per acquisition and preserves
+# the native close and reacquire path.
+entry = hero.split("    bool PrepareMouse() {", 1)[1].split("\npublic:", 1)[0]
+assert entry.count("ReleaseMouseForInventory();") == 1
+assert entry.index("if (!active)") < entry.index("zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);")
+assert entry.index("zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);") < entry.index("ReleaseMouseForInventory();")
+close = hero.split("void __fastcall CloseInventory(oCNpcInventory* inv, void* edx) {", 1)[1].split("\n}", 1)[0]
+assert close.index("CloseSession(false)") < close.index("ApplyMouseAcquisition();")

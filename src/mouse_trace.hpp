@@ -135,6 +135,17 @@ inline HRESULT STDMETHODCALLTYPE SetCooperative(void* self, HWND window, DWORD f
     return result;
 }
 
+// Call the currently installed COM slot. This targets the same mouse object
+// that Gothic and GD3D11 use even if the observing vtable is absent or stale.
+inline bool ReleaseCurrent(void*** global, HRESULT& result) {
+    auto* device = global ? *global : nullptr;
+    if (!device) return false;
+    auto** slots = *reinterpret_cast<void***>(device);
+    if (!slots || !slots[8]) return false;
+    result = reinterpret_cast<Operation>(slots[8])(device);
+    return true;
+}
+
 inline bool Replace(void** address, void* expected, void* replacement) {
     DWORD old{};
     if (!VirtualProtect(address, sizeof(*address), PAGE_READWRITE, &old)) return false;
