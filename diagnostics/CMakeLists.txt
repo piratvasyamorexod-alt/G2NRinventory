@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(MouseTraceTests LANGUAGES CXX)
+enable_testing()
+add_executable(mouse_trace_test mouse_trace_test.cpp)
+target_compile_features(mouse_trace_test PRIVATE cxx_std_17)
+target_compile_definitions(mouse_trace_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(mouse_trace_test PRIVATE user32)
+add_test(NAME mouse-trace-vtable-and-log COMMAND mouse_trace_test)

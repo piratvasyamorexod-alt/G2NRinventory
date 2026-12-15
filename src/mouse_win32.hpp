@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Windows.h>
+#define G2NR_MOUSE_TRACE_COMPONENT "INV"
+#include "mouse_trace.hpp"
+#undef G2NR_MOUSE_TRACE_COMPONENT
 #include <commctrl.h>
 #include <array>
 #include <optional>
@@ -235,7 +238,7 @@ public:
 
     void Enter(HWND window, const RECT& client, bool center) {
         RECT previous{};
-        if (GetClipCursor(&previous) && !SameRect(client, previous) && ClipCursor(&client)) {
+        if (GetClipCursor(&previous) && !SameRect(client, previous) && MouseTrace::Clip(&client)) {
             originalClip = previous;
             ownedClip = client;
         }
@@ -248,7 +251,7 @@ public:
             ++showCalls;
         } while (ShowCursor(TRUE) < 0);
         if (cursor) SetCursor(cursor);
-        if (center) SetCursorPos(client.left + (client.right - client.left) / 2,
+        if (center) MouseTrace::Warp(client.left + (client.right - client.left) / 2,
                                 client.top + (client.bottom - client.top) / 2);
     }
 
@@ -256,7 +259,7 @@ public:
         if (cursorWindow) RemoveWindowSubclass(std::exchange(cursorWindow, nullptr), KeepInventoryCursor, 0);
         RECT current{};
         if (originalClip && ownedClip && GetClipCursor(&current) && SameRect(*ownedClip, current)) {
-            ClipCursor(&*originalClip);
+            MouseTrace::Clip(&*originalClip);
         }
         originalClip.reset();
         ownedClip.reset();

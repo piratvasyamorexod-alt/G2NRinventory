@@ -23,6 +23,9 @@
 namespace GOTHIC_NAMESPACE {
 namespace {
 
+int TraceMouseFlag() { return zinput ? zinput->GetDeviceEnabled(zINPUT_MOUSE) : -1; }
+
+
 using InventoryLayout::Box;
 using InventoryLayout::Category;
 using InventoryLayout::Entry;
@@ -941,10 +944,12 @@ public:
     }
 
     void DrawCursor(std::optional<POINT> point) {
-        if (!point || !cursor.backTex) return;
         CURSORINFO info{};
         info.cbSize = sizeof(info);
-        if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor) return;
+        const bool software = point && cursor.backTex
+            && !(GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor);
+        MouseTrace::Sample(hWndApp, TraceMouseFlag(), point ? &*point : nullptr, software);
+        if (!software) return;
         const int size = std::clamp(screen->psizey / 42, 16, 48);
         const auto alpha = zrenderer->GetAlphaBlendSource();
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
@@ -1319,10 +1324,12 @@ class InventorySession {
 
     bool ReleaseMouse(bool reacquire = true) {
         if (!std::exchange(active, false)) return false;
+        MouseTrace::Log("mouse_leave", "flag=%d saved=%d immediate=%d", TraceMouseFlag(), restoreMouse, reacquire);
         cursor.Leave();
         if (!std::exchange(restoreMouse, false) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
         zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
         if (reacquire) ApplyMouseAcquisition();
+        MouseTrace::Sample(window, TraceMouseFlag(), nullptr, false, "after_leave");
         return true;
     }
 
@@ -1358,6 +1365,7 @@ class InventorySession {
         }
         if (!active) {
             listening = events.Restart(window);
+            MouseTrace::Sample(window, TraceMouseFlag(), nullptr, false, "before_enter");
             restoreMouse = zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0;
             if (restoreMouse) {
                 zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);
@@ -1367,6 +1375,7 @@ class InventorySession {
             leftHeld = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             rightHeld = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
             active = true;
+            MouseTrace::Log("mouse_enter", "flag=%d saved=%d hooks=%d", TraceMouseFlag(), restoreMouse, listening);
         }
         return true;
     }
@@ -1536,6 +1545,8 @@ bool InventoryAvailable() {
 bool CloseSession(bool reacquire = true) {
     std::unique_ptr<InventorySession> closing(std::exchange(session, nullptr));
     if (!closing) return false;
+    MouseTrace::Log("session_close", "menu=%d native_open=%d flag=%d",
+        zCMenu::GetActive() != nullptr, player && player->inventory2.IsOpen(), TraceMouseFlag());
     closing->panel.BlurSearch();
     if (!closing->trade.Pair().other) closing->panel.RememberPosition();
     return closing->StopMouse(reacquire);
@@ -1957,6 +1968,7 @@ void __fastcall DoneHotbar(oCGame* game, void* edx) {
     const bool previous = std::exchange(endingGameSession, true);
     RestoreHelmetVisual();
     ReleaseInventoryUi();
+    MouseTrace::DirectInput::Detach();
     DoneHotbarHook(game, edx);
     endingGameSession = previous;
 }
@@ -2011,6 +2023,8 @@ auto PollHook = Union::CreateHook(
     reinterpret_cast<void*>(0x007A55C0), &PollInventory, Union::HookType::Hook_Detours);
 
 void __cdecl PollInventory() {
+    if (InventoryAvailable())
+        MouseTrace::DirectInput::Attach(reinterpret_cast<void***>(0x008D1D70));
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
     if (!InventoryAvailable()) {
@@ -2046,6 +2060,7 @@ void __cdecl PollInventory() {
         next->panel.Layout();
         next->panel.Refresh(inv);
         session = next.release();
+        MouseTrace::Log("session_open", "flag=%d", TraceMouseFlag());
     }
     const auto result = session->Poll(inv);
     if (result == Command::Close) {

@@ -1,0 +1,136 @@
+diff --git a/Build-Windows.ps1 b/Build-Windows.ps1
+index fa8e814..09dcbb6 100644
+--- a/Build-Windows.ps1
++++ b/Build-Windows.ps1
+@@ -21,7 +21,7 @@ git -C $template checkout --detach --force $templateCommit
+ Check "Failed to select pinned Union template"
+ git -C $template submodule update --init --recursive
+ Check "Failed to fetch Union dependencies"
+-$sources = @("Plugin.ipp", "status_layout.hpp", "mouse_win32.hpp", "stats_cursor.rc", "stats_cursor.cur")
++$sources = @("Plugin.ipp", "status_layout.hpp", "mouse_win32.hpp", "mouse_trace.hpp", "stats_cursor.rc", "stats_cursor.cur")
+ foreach ($source in $sources) {
+   Copy-Item (Join-Path $root "src/$source") (Join-Path $template "src/$source") -Force
+ }
+diff --git a/src/Plugin.ipp b/src/Plugin.ipp
+index 3d93109..ac43dbd 100644
+--- a/src/Plugin.ipp
++++ b/src/Plugin.ipp
+@@ -10,6 +10,9 @@
+ namespace GOTHIC_NAMESPACE {
+ namespace {
+ 
++int TraceMouseFlag() { return zinput ? zinput->GetDeviceEnabled(zINPUT_MOUSE) : -1; }
++
++
+ using CharStats::Cell;
+ using CharStats::Pane;
+ 
+@@ -749,12 +752,14 @@ class StatusSession {
+ 
+     void ReleaseMouse() {
+         if (!std::exchange(cursorActive, false)) return;
++        MouseTrace::Log("mouse_leave", "flag=%d saved=%d", TraceMouseFlag(), restoreMouse);
+         cursor.Leave();
+         if (std::exchange(restoreMouse, false) && zinput
+             && !zinput->GetDeviceEnabled(zINPUT_MOUSE)) {
+             zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
+             ApplyMouseAcquisition();
+         }
++        MouseTrace::Sample(window, TraceMouseFlag(), nullptr, false, "after_leave");
+     }
+ 
+     std::optional<POINT> ScreenPoint(std::optional<POINT> point) const {
+@@ -771,6 +776,7 @@ class StatusSession {
+     void BeginClose() {
+         if (closing) return;
+         closing = true;
++        MouseTrace::Log("close_requested", "flag=%d", TraceMouseFlag());
+         input.Discard();
+     }
+ 
+@@ -819,6 +825,7 @@ public:
+         if (!cursorActive) {
+             if (!listening) listening = input.Start(window);
+             // Even if the Windows message hooks are unavailable, poll button edges.
++            MouseTrace::Sample(window, TraceMouseFlag(), nullptr, false, "before_enter");
+             restoreMouse = zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0;
+             if (restoreMouse) {
+                 zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);
+@@ -828,6 +835,7 @@ public:
+             leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+             rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+             cursorActive = true;
++            MouseTrace::Log("mouse_enter", "flag=%d saved=%d hooks=%d", TraceMouseFlag(), restoreMouse, listening);
+         }
+         if (menu->m_exitState != zCMenu::NONE) return;
+         const auto events = input.Take();
+@@ -862,13 +870,16 @@ public:
+         panel.UpdateHover(point);
+         panel.DrawItems();
+         panel.DrawHint(point);
++        bool software = false;
+         if (point) {
+             CURSORINFO info{};
+             info.cbSize = sizeof(info);
+             if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING) || !info.hCursor) {
+                 panel.DrawFallbackCursor(*point);
++                software = true;
+             }
+         }
++        MouseTrace::Sample(window, TraceMouseFlag(), point ? &*point : nullptr, software);
+         return true;
+     }
+ };
+@@ -884,9 +895,11 @@ void __fastcall ShowStatus(oCStatusScreen* self, void* edx) {
+         ShowHook(self, edx);
+         return;
+     }
++    MouseTrace::Log("session_open", "flag=%d", TraceMouseFlag());
+     StatusSession session(*self->m_pStatusMenu);
+     current = &session;
+     ShowHook(self, edx);
++    MouseTrace::Log("native_show_return", "flag=%d", TraceMouseFlag());
+     current = nullptr;
+ }
+ 
+diff --git a/src/mouse_win32.hpp b/src/mouse_win32.hpp
+index c7f8943..8f8f9dd 100644
+--- a/src/mouse_win32.hpp
++++ b/src/mouse_win32.hpp
+@@ -1,6 +1,9 @@
+ #pragma once
+ 
+ #include <Windows.h>
++#define G2NR_MOUSE_TRACE_COMPONENT "STATS"
++#include "mouse_trace.hpp"
++#undef G2NR_MOUSE_TRACE_COMPONENT
+ #include <commctrl.h>
+ #include <future>
+ #include <mutex>
+@@ -236,7 +239,7 @@ public:
+ 
+     void Enter(HWND window, const RECT& client, bool center) {
+         RECT previous{};
+-        if (GetClipCursor(&previous) && !SameRect(client, previous) && ClipCursor(&client)) {
++        if (GetClipCursor(&previous) && !SameRect(client, previous) && MouseTrace::Clip(&client)) {
+             originalClip = previous;
+             ownedClip = client;
+         }
+@@ -249,7 +252,7 @@ public:
+             ++showCalls;
+         } while (ShowCursor(TRUE) < 0);
+         if (cursor) SetCursor(cursor);
+-        if (center) SetCursorPos(client.left + (client.right - client.left) / 2,
++        if (center) MouseTrace::Warp(client.left + (client.right - client.left) / 2,
+                                 client.top + (client.bottom - client.top) / 2);
+     }
+ 
+@@ -257,7 +260,7 @@ public:
+         if (cursorWindow) RemoveWindowSubclass(std::exchange(cursorWindow, nullptr), KeepStatsCursor, 0);
+         RECT current{};
+         if (originalClip && ownedClip && GetClipCursor(&current) && SameRect(*ownedClip, current)) {
+-            ClipCursor(&*originalClip);
++            MouseTrace::Clip(&*originalClip);
+         }
+         originalClip.reset();
+         ownedClip.reset();
