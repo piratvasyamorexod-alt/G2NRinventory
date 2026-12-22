@@ -1558,14 +1558,14 @@ bool CloseSession(bool reacquire = true) {
     return restoreMouse;
 }
 
-bool PreparePairSession(const InventoryPair& pair) {
+bool PreparePairSession(const InventoryPair& pair, bool fromInputPoll = false) {
     if (session && session->trade.Pair().Matches(pair) && pair.CanOverlay()) return true;
     CloseSession();
     if (!pair.IsActive()) return false;
     auto next = std::make_unique<InventorySession>();
     if (!next->trade.Open(pair)) return false;
     auto& inv = *pair.hero;
-    if (!AcquireNativeCategoryLease(inv, pair.other) || !pair.CanOverlay()) {
+    if (!AcquireNativeCategoryLease(inv, pair.other, fromInputPoll) || !pair.CanOverlay()) {
         ReleaseNativeCategoryLease();
         return false;
     }
@@ -2051,7 +2051,7 @@ void __cdecl PollInventory() {
     SyncHelmetAppearance();
     const auto pair = CurrentInventoryPair();
     if (pair.other) {
-        if (!PreparePairSession(pair)) return;
+        if (!PreparePairSession(pair, true)) return;
         if (session->closeLootRequested || session->PollPair()) {
             if (pair.shop) {
                 pair.shop->OnKeyEsc();
@@ -2071,7 +2071,7 @@ void __cdecl PollInventory() {
     if (session && !PersonalInventory(&inv)) CloseSession();
     if (!session) {
         auto next = std::make_unique<InventorySession>();
-        if (!next->panel.Ready() || !AcquireNativeCategoryLease(inv)) return;
+        if (!next->panel.Ready() || !AcquireNativeCategoryLease(inv, nullptr, true)) return;
         // The engine owns these stacks. Materialize them once so every category can be listed.
         if (inv.GetNumItemsInPackString() > 0) inv.UnpackAllItems();
         if (!PersonalInventory(&inv)) { ReleaseNativeCategoryLease(); return; }

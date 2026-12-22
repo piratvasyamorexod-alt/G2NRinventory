@@ -66,19 +66,34 @@ struct NativeCategoryLease {
 std::optional<NativeCategoryLease> nativeCategoryLease;
 bool categoryReleasePending = false;
 bool rebuildingNativeCategories = false;
-thread_local int categoryScriptDepth = 0;
-
-void __fastcall TrackCategoryScriptDepth(zCParser*, void*, int);
-auto CategoryScriptDepthHook = Union::CreateHook(
-    SIGNATURE_OF(&zCParser::DoStack), &TrackCategoryScriptDepth, Union::HookType::Hook_Detours);
-
-void __fastcall TrackCategoryScriptDepth(zCParser* scripts, void* edx, int position) {
-    if (scripts != parser) { CategoryScriptDepthHook(scripts, edx, position); return; }
-    struct Depth {
-        Depth() { ++categoryScriptDepth; }
-        ~Depth() { --categoryScriptDepth; }
-    } depth;
-    CategoryScriptDepthHook(scripts, edx, position);
+// Ikarus installs its exception handler by replacing the immediate inside
+// the DoStack prologue. A detour there would collide and a recursive BL hook
+// is not needed: recognize the running frame without changing any code.
+bool CategoryVmIdle() {
+    if (GetGameVersion() != Engine_G2A) return false;
+    const auto* entry = reinterpret_cast<const unsigned char*>(0x00791960);
+    constexpr unsigned char beforeHandler[] = {0x6A, 0xFF, 0x68};
+    constexpr unsigned char afterHandler[] = {0x64, 0xA1, 0, 0, 0, 0, 0x50, 0x64, 0x89, 0x25, 0, 0, 0, 0};
+    if (std::memcmp(entry, beforeHandler, sizeof beforeHandler) != 0
+        || std::memcmp(entry + 7, afterHandler, sizeof afterHandler) != 0) return false;
+    std::uint32_t currentHandler = 0;
+    std::memcpy(&currentHandler, entry + 3, sizeof currentHandler);
+    constexpr std::uint32_t stockHandler = 0x0082A880;
+    if (!currentHandler) return false;
+    // Win32's TIB exposes ExceptionList, StackBase, and StackLimit at these
+    // offsets. Read only bounded, aligned records of the current thread.
+    const std::uint32_t top = __readfsdword(4), limit = __readfsdword(8);
+    if (top <= limit || top - limit < 8) return false;
+    std::uint32_t at = __readfsdword(0);
+    for (unsigned depth = 0; depth < 512; ++depth) {
+        if (at == UINT32_MAX) return true;
+        if (at < limit || at > top - 8 || (at & 3)) return false;
+        std::uint32_t frame[2]{};
+        std::memcpy(frame, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(at)), sizeof frame);
+        if (frame[1] == currentHandler || frame[1] == stockHandler || frame[0] <= at) return false;
+        at = frame[0];
+    }
+    return false;
 }
 
 bool CurrentCategoryApi(const NativeCategoryApi& api) {
@@ -97,7 +112,7 @@ void WriteNativeModes(const NativeCategoryApi& api, InventoryNative::CategoryMod
 }
 
 void UpdateNativeCategories(const NativeCategoryApi& api) {
-    // All callers have already checked categoryScriptDepth. The native script
+    // All callers have already checked CategoryVmIdle(). The native script
     // releases/rebuilds its own lists and corrects native selection offsets.
     struct RestoreContext {
         zCParser& p;
@@ -126,7 +141,7 @@ bool AnyNativeInventoryOpen() {
 
 void ReleaseNativeCategoryLease() {
     if (!nativeCategoryLease) { categoryReleasePending = false; return; }
-    if (categoryScriptDepth || rebuildingNativeCategories) { categoryReleasePending = true; return; }
+    if (rebuildingNativeCategories || !CategoryVmIdle()) { categoryReleasePending = true; return; }
     const auto lease = *nativeCategoryLease;
     nativeCategoryLease.reset();
     categoryReleasePending = false;
@@ -135,7 +150,7 @@ void ReleaseNativeCategoryLease() {
     if (AnyNativeInventoryOpen()) UpdateNativeCategories(lease.api);
 }
 
-bool AcquireNativeCategoryLease(oCNpcInventory& hero, const oCItemContainer* partner = nullptr) {
+bool AcquireNativeCategoryLease(oCNpcInventory& hero, oCItemContainer* partner, bool fromInputPoll) {
     if (rebuildingNativeCategories) return false;
     if (categoryReleasePending) ReleaseNativeCategoryLease();
     if (categoryReleasePending) return false;
@@ -143,14 +158,14 @@ bool AcquireNativeCategoryLease(oCNpcInventory& hero, const oCItemContainer* par
         return CurrentCategoryApi(nativeCategoryLease->api) && NativeModes(nativeCategoryLease->api).IsAll()
             && CanOverlayHeroInventory(hero);
     }
-    const bool chest = partner && const_cast<oCItemContainer*>(partner)->GetMode() == INV_MODE_CONTAINER;
+    const bool chest = partner && partner->GetMode() == INV_MODE_CONTAINER;
     const auto category = NativeInventoryCategory();
     auto* mode = category ? NativeInt("CATINV_G1MODE", true) : nullptr;
     auto* backup = category && chest ? NativeInt("_CATINV_BACKUPLIST", true) : nullptr;
     const bool needsBridge = category && (*category != 0 || (mode && NativeValue(*mode) != 0)
         || hero.contents != &hero.inventory || (backup && NativeValue(*backup) != 0));
     if (!needsBridge) return CanOverlayHeroInventory(hero);
-    if (categoryScriptDepth || !InventoryMouse::HasFocus(hWndApp)) return false;
+    if (!fromInputPoll || !CategoryVmIdle() || !InventoryMouse::HasFocus(hWndApp)) return false;
     const auto api = CatalogNativeCategoryApi();
     if (!api) return false; // Different script pack: do not run an unknown updater.
     const auto modes = NativeModes(*api);
@@ -177,7 +192,7 @@ int __fastcall SaveOriginalInventoryCategories(zCParser* scripts, void* edx, zCA
     // Native SaveGlobalVars serializes the parser symbols synchronously. Show
     // the original values for this call only; no script or list update here.
     struct RestoreRuntimeModes {
-        const NativeCategoryApi& api;
+        const NativeCategoryApi api;
         ~RestoreRuntimeModes() { WriteNativeModes(api, {}); }
     } restore{nativeCategoryLease->api};
     WriteNativeModes(restore.api, nativeCategoryLease->original);
