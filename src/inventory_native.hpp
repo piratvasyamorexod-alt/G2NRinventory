@@ -19,6 +19,25 @@ int NativeValue(zCPar_Symbol& symbol, int index = 0) {
     return value;
 }
 
+bool NativeHotbarScene() {
+    // Archolos substitutes its own camera/final-board check inside
+    // UpdatePlayerStatus. Its scripted camera is not a ZenGin global cutscene.
+    if (!NativeFunction("OCGAME__UPDATEPLAYERSTATUS_REPLACECHECKINGGLOBALCUTSCENE", 0)) return false;
+    auto* camera = NativeInt("ISINCAMERA", false);
+    auto* finalBoards = NativeInt("ISINFINALBOARDS", false);
+    if (!camera || camera->ele != 1 || !finalBoards || finalBoards->ele != 1) return false;
+    const int cameraState = NativeValue(*camera), finalState = NativeValue(*finalBoards);
+    if (InventoryNative::ScriptedScene(cameraState, finalState, 0, false, false)) return true;
+
+    // The Q306 flag can outlive playback. As in the dialogue overlay, require
+    // live engine playback and a tracked native camera, without reading its address.
+    if (zCCSCamera::playing <= 0) return false;
+    auto* phase = NativeInt("Q306_FUNERAL_HACKCAMERASYSTEM", false);
+    auto* tracked = NativeInt("CURRENTTRIGGEREDCAMERAPTR", false);
+    return phase && phase->ele == 1 && tracked && tracked->ele == 1
+        && InventoryNative::ScriptedScene(0, 0, NativeValue(*phase), true, NativeValue(*tracked) != 0);
+}
+
 bool NativeInventoryLocked(const oCNpc* npc) {
     if (!npc || npc != player || !parser) return false;
     auto* fistFight = NativeInt("PLAYERFISTFIGHT", false);

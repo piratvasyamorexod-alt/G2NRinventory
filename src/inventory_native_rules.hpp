@@ -95,6 +95,10 @@ inline bool RecognizesInventoryLock(const unsigned char* code, std::size_t size,
         && operand(PushVar, truth) && byte(Return);
 }
 
+inline constexpr bool ScriptedScene(int camera, int finalBoards, int specialPhase, bool playing, bool tracked) {
+    return camera != 0 || finalBoards != 0 || ((specialPhase == 1 || specialPhase == 2) && playing && tracked);
+}
+
 inline constexpr int AvailablePackedStock(int count, int remainingReservation) {
     return count > remainingReservation && remainingReservation >= 0 ? count - remainingReservation : 0;
 }

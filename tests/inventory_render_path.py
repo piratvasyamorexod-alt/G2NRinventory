@@ -100,3 +100,14 @@ armor = (root / "src/inventory_armor.hpp").read_text(encoding="utf-8")
 helmet = function(armor, "void SyncHelmetAppearance(")
 assert helmet.index("IsNativeHeadProp(helmetSlot)") < helmet.index("->SetNodeVisual(")
 assert "RestoreHelmetVisual();" in helmet
+
+# Keep the world HUD and hotkey gated by the same scene context; no VM call.
+hotbar_context = function(hotbar, "bool HotbarInWorld(")
+assert "player->IsInGlobalCutscene()" in hotbar_context
+assert "NativeHotbarScene()" in hotbar_context
+assert "HotbarInWorld()" in function(hero, "void __fastcall DrawHotbarHud(oCGame* game,")
+assert "HotbarInWorld()" in function(hero, "int __fastcall HotbarKey(oCGame* game,")
+native_scene = function(native, "bool NativeHotbarScene(")
+assert "OCGAME__UPDATEPLAYERSTATUS_REPLACECHECKINGGLOBALCUTSCENE" in native_scene
+assert "zCCSCamera::playing <= 0" in native_scene
+assert "CallFunc" not in native_scene and "->SetValue" not in native_scene

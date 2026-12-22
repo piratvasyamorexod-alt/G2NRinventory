@@ -49,6 +49,14 @@ static_assert(std::string_view(FindNativeHeadProp("ITAR_ART_NORMAL")->mesh) == "
 static_assert(FindNativeHeadProp("ITAR_WS_H_HELMET")->weapon);
 static_assert(!FindNativeHeadProp("ITAR_ART_SWORD"));
 static_assert(!FindNativeHeadProp("ITAR_GUARD_HELMET"));
+static_assert(!ScriptedScene(0, 0, 0, false, false));
+static_assert(ScriptedScene(1, 0, 0, false, false));
+static_assert(ScriptedScene(0, 1, 0, false, false));
+static_assert(ScriptedScene(0, 0, 1, true, true));
+static_assert(ScriptedScene(0, 0, 2, true, true));
+static_assert(!ScriptedScene(0, 0, 2, false, true)); // stale Q306 phase
+static_assert(!ScriptedScene(0, 0, 2, true, false)); // no Archolos camera
+static_assert(!ScriptedScene(0, 0, 3, true, true)); // unknown phase
 static_assert(AvailablePackedStock(8, 3) == 5);
 static_assert(AvailablePackedStock(3, 3) == 0);
 static_assert(AvailablePackedStock(1, 3) == 0);

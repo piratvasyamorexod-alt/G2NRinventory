@@ -46,7 +46,8 @@ bool HotbarInWorld() {
         || screen->psizex < 480 || screen->psizey < 360 || ogame->inLoadSaveGame
         || ogame->IsOnPause() || !ogame->GetShowPlayerStatus() || zCMenu::GetActive() || player->IsDead()
         || player->inventory2.IsOpen()
-        || player->IsInGlobalCutscene() || !oCInformationManager::GetInformationManager().HasFinished()) return false;
+        || player->IsInGlobalCutscene() || NativeHotbarScene()
+        || !oCInformationManager::GetInformationManager().HasFinished()) return false;
     for (auto* node = oCItemContainer::contList.GetNextInList(); node; node = node->GetNextInList()) {
         auto* container = node->GetData();
         if (container && container->IsOpen()) return false;
