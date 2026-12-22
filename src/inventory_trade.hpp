@@ -56,7 +56,16 @@ struct InventoryPair {
         return shop ? ActiveTrade() == shop && shop->DlgInventoryNpc->StealContainer == other
                     : ActiveLoot() == other;
     }
-    bool CanOverlay() const { return IsActive() && CanOverlayHeroInventory(*hero); }
+    bool CanOverlay() const {
+        if (!IsActive() || !CanOverlayHeroInventory(*hero)) return false;
+        // A regular chest has a separate backup pointer while native CATINV
+        // owns a filtered list. Fail closed even in a transient category zero.
+        if (other->GetMode() == INV_MODE_CONTAINER && NativeInventoryCategory().has_value()) {
+            auto* backup = NativeInt("_CATINV_BACKUPLIST", false);
+            if (backup && backup->ele == 1 && NativeValue(*backup) != 0) return false;
+        }
+        return true;
+    }
 };
 
 InventoryPair CurrentInventoryPair() {
@@ -248,6 +257,11 @@ class TradePanel {
             break;
         }
         if (!selected || (pair.shop && lot.instance == currency)) return 0;
+        // Keep this exact stack alive through native selection and transfer.
+        // OnSection may rebuild merchant lists and a script may replace the item.
+        selected->AddRef();
+        const auto release = [](oCItem* item) { item->Release(); };
+        const std::unique_ptr<oCItem, decltype(release)> keepSelected(selected, release);
         std::int64_t gold = 0;
         if (auto* shop = pair.shop) {
             const int price = deal->buy ? (std::max)(0, selected->GetValue()) : SellPrice(*shop, *selected);
@@ -256,18 +270,20 @@ class TradePanel {
             if (deal->buy ? gold < price : gold + price > INT_MAX) return 0;
             const auto section = deal->buy ? oCViewDialogTrade::TRADE_SECTION_LEFT_INVENTORY
                                            : oCViewDialogTrade::TRADE_SECTION_RIGHT_INVENTORY;
-            if (shop->SectionTrade != section) shop->OnSection(section);
+            if (shop->SectionTrade != section) {
+                shop->OnSection(section);
+                if (!pair.CanOverlay()) return 0;
+                index = 0;
+                auto* node = source.contents->GetNextInList();
+                for (; node && node->GetData() != selected; node = node->GetNextInList()) ++index;
+                if (!node || selected->GetInstance() != lot.instance || selected->amount <= 0) return 0;
+            }
         }
         source.selectedItem = index;
         source.CheckSelectedItem();
         if (source.GetSelectedItem() != selected) return 0;
         const auto before = CanonicalCount(inv, lot.instance);
         const int sourceBefore = selected->amount;
-        // Hold this exact stack through the native call to prevent a script from
-        // freeing it and allocating its replacement at the same address.
-        selected->AddRef();
-        const auto release = [](oCItem* item) { item->Release(); };
-        const std::unique_ptr<oCItem, decltype(release)> keepSelected(selected, release);
         NativeTransferReceipt receipt(deal->buy && NativeItemReplacement() ? &inv : nullptr, lot.instance);
         if (auto* shop = pair.shop) {
             if (deal->buy) shop->OnTransferRight(1);
@@ -295,10 +311,6 @@ class TradePanel {
                 }
             }
             sourceDecrease = sourceBefore - remaining;
-        } else if (deal->buy && difference > 0) {
-            // The native transfer can close the window. An actual matching
-            // hero increase is enough then; never access a deactivated source.
-            sourceDecrease = 1;
         }
         const int moved = InventoryNative::ConfirmOne(deal->buy, difference, sourceDecrease, receipt.received);
         if (moved <= 0) return 0;
