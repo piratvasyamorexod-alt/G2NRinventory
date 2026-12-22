@@ -10,6 +10,8 @@ jobs:
       - run: |
           c++ -std=c++17 -Wall -Wextra -Werror tests/inventory_layout.cpp -o inventory-layout
           ./inventory-layout
+          c++ -std=c++17 -Wall -Wextra -Werror tests/inventory_native.cpp -o inventory-native
+          ./inventory-native
           python3 tests/inventory_render_path.py
   windows:
     needs: inventory-tests

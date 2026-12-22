@@ -32,3 +32,24 @@ assert transfer.index("TakeFromNpc(source, selected)") < transfer.index("lot.rec
 assert transfer.index("source.TransferItem(") < transfer.index("lot.received += moved;")
 assert transfer.index("shop->OnTransferRight(1)") < transfer.index("lot.received += moved;")
 assert transfer.index("if (moved <= 0) return 0;") < transfer.index("lot.received += moved;")
+
+def function(source, prefix):
+    return source.split(prefix, 1)[1].split("\n}", 1)[0]
+
+tracking = (root / "src/inventory_tracking.hpp").read_text(encoding="utf-8")
+hotbar = (root / "src/inventory_hotbar.hpp").read_text(encoding="utf-8")
+native = (root / "src/inventory_native.hpp").read_text(encoding="utf-8")
+assert "GetStateEffectFunc" not in function(tracking, "bool ReadableDocument(")
+assert "GetStateEffectFunc" not in function(hotbar, "HotbarAction ActionFor(")
+assert hotbar.count("->GetStateEffectFunc(") == 1
+assert function(hotbar, "bool ConsumeInstantly(").index("if (!consumed) return false;") < function(hotbar, "bool ConsumeInstantly(").index("->GetStateEffectFunc(")
+assert "NativeValue(*states, item.nutrition)" in tracking
+assert "NativeReadStates" in tracking and "UNREADDOCUMENTSLABELENABLED" in tracking
+assert "change->second.inserted = true;" in tracking
+assert "Refresh();" in trade and "if (!pair.CanOverlay()) return;" in take_all
+assert "source.GetSelectedItem() != selected" in transfer
+assert "NativeTransferReceipt receipt" in transfer and "receipt.received" in transfer
+assert "CanOverlayHeroInventory(inv) && inv.GetNumItemsInPackString() == 0" in hero
+assert "if (!pair.CanOverlay()) { CloseSession(); return false; }" in hero
+assert "CallFunc(" not in native and "SetValue(" not in native
+assert "ExistingRecipeProduct(recipe->product)" in hero

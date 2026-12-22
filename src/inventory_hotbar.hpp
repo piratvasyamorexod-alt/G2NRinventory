@@ -9,7 +9,7 @@ HotbarAction ActionFor(oCItem& item) {
     constexpr int equipment = ITM_CAT_NF | ITM_CAT_FF | ITM_CAT_ARMOR | ITM_CAT_RUNE;
     constexpr int accessories = ITM_FLAG_SHIELD | ITM_FLAG_RING | ITM_FLAG_AMULET | ITM_FLAG_BELT;
     if ((item.mainflag & equipment) || (item.flags & accessories)) return HotbarAction::Equip;
-    if (item.GetStateEffectFunc(0) > 0 || !item.scemeName.IsEmpty()) return HotbarAction::Use;
+    if (item.onState[0] > 0 || !item.scemeName.IsEmpty()) return HotbarAction::Use;
     return HotbarAction::None;
 }
 
@@ -52,8 +52,7 @@ bool HotbarInWorld() {
 }
 
 bool HasSingleUseEffect(oCItem& item) {
-    return item.GetStateEffectFunc(0) > 0 && item.GetStateEffectFunc(1) <= 0
-        && item.GetStateEffectFunc(2) <= 0 && item.GetStateEffectFunc(3) <= 0;
+    return item.onState[0] > 0 && item.onState[1] <= 0 && item.onState[2] <= 0 && item.onState[3] <= 0;
 }
 
 bool IsInstantConsumable(oCItem& item) {
@@ -78,7 +77,7 @@ bool ConsumeInstantly(oCNpc& npc, oCItem& item) {
             && (state < BS_AIMNEAR || state > BS_CASTING))) return false;
 
     auto* scripts = parser;
-    const int callback = item.GetStateEffectFunc(0);
+    const int callback = item.onState[0];
     const auto* effect = scripts->GetSymbol(callback);
     const int selfIndex = scripts->GetIndex(zSTRING("SELF"));
     const int itemIndex = scripts->GetIndex(zSTRING("ITEM"));
@@ -93,6 +92,8 @@ bool ConsumeInstantly(oCNpc& npc, oCItem& item) {
     auto* consumed = npc.RemoveFromInv(&item, 1);
     if (!consumed) return false;
     consumed->AddRef();
+    // A real use runs the game getter (which may mark this item read).
+    consumed->GetStateEffectFunc(0);
 
     // The animated use event binds SELF and ITEM before calling on_state[0].
     scripts->SetInstance(selfIndex, &npc);

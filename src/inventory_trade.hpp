@@ -56,6 +56,7 @@ struct InventoryPair {
         return shop ? ActiveTrade() == shop && shop->DlgInventoryNpc->StealContainer == other
                     : ActiveLoot() == other;
     }
+    bool CanOverlay() const { return IsActive() && CanOverlayHeroInventory(*hero); }
 };
 
 InventoryPair CurrentInventoryPair() {
@@ -130,16 +131,6 @@ class TradePanel {
         return InventoryTrade::Affordable(slot.entry.quantity, slot.price, toHero ? wallet : INT_MAX - wallet);
     }
 
-    std::int64_t Count(oCItemContainer& container, int instance) const {
-        std::int64_t amount = 0;
-        if (!container.contents) return 0;
-        for (auto* node = container.contents->GetNextInList(); node; node = node->GetNextInList()) {
-            auto* item = node->GetData();
-            if (item && item->amount > 0 && item->GetInstance() == instance) amount += item->amount;
-        }
-        return amount;
-    }
-
     const Slot* Item(Choice choice) const {
         const auto& items = sides[choice.side].items;
         return choice.index >= 0 && choice.index < static_cast<int>(items.size()) ? &items[choice.index] : nullptr;
@@ -181,7 +172,7 @@ class TradePanel {
     }
 
     void BeginTakeAll() {
-        if (!pair.IsActive()) return;
+        if (!pair.CanOverlay()) return;
         std::vector<Lot> lots;
         for (auto* node = pair.other->contents->GetNextInList(); node; node = node->GetNextInList()) {
             auto* item = node->GetData();
@@ -240,7 +231,7 @@ class TradePanel {
     }
 
     int TransferOne(Lot& lot) {
-        if (!pair.IsActive()) return 0;
+        if (!pair.CanOverlay()) return 0;
         auto& inv = *pair.hero;
         auto& source = pair.Side(deal->buy ? 0 : 1);
         int index = 0;
@@ -261,7 +252,7 @@ class TradePanel {
         if (auto* shop = pair.shop) {
             const int price = deal->buy ? (std::max)(0, selected->GetValue()) : SellPrice(*shop, *selected);
             if (price != lot.price || (!deal->buy && price <= 0)) return 0;
-            gold = Count(inv, currency);
+            gold = CanonicalCount(inv, currency);
             if (deal->buy ? gold < price : gold + price > INT_MAX) return 0;
             const auto section = deal->buy ? oCViewDialogTrade::TRADE_SECTION_LEFT_INVENTORY
                                            : oCViewDialogTrade::TRADE_SECTION_RIGHT_INVENTORY;
@@ -270,7 +261,14 @@ class TradePanel {
         source.selectedItem = index;
         source.CheckSelectedItem();
         if (source.GetSelectedItem() != selected) return 0;
-        const auto before = Count(inv, lot.instance);
+        const auto before = CanonicalCount(inv, lot.instance);
+        const int sourceBefore = selected->amount;
+        // Hold this exact stack through the native call to prevent a script from
+        // freeing it and allocating its replacement at the same address.
+        selected->AddRef();
+        const auto release = [](oCItem* item) { item->Release(); };
+        const std::unique_ptr<oCItem, decltype(release)> keepSelected(selected, release);
+        NativeTransferReceipt receipt(deal->buy && NativeItemReplacement() ? &inv : nullptr, lot.instance);
         if (auto* shop = pair.shop) {
             if (deal->buy) shop->OnTransferRight(1);
             else shop->OnTransferLeft(1);
@@ -285,16 +283,32 @@ class TradePanel {
             source.TransferItem(destinationX < sourceX ? -1 : 1, 1);
         }
         if (!player || &player->inventory2 != &inv) return 0;
-        const auto difference = Count(inv, lot.instance) - before;
-        const auto moved = deal->buy ? difference : -difference;
+        const auto difference = std::int64_t(CanonicalCount(inv, lot.instance)) - before;
+        int sourceDecrease = 0;
+        if (deal->buy && pair.CanOverlay()) {
+            int remaining = 0;
+            for (auto* node = source.contents->GetNextInList(); node; node = node->GetNextInList()) {
+                auto* item = node->GetData();
+                if (item == selected && item->GetInstance() == lot.instance) {
+                    remaining = (std::max)(0, item->amount);
+                    break;
+                }
+            }
+            sourceDecrease = sourceBefore - remaining;
+        } else if (deal->buy && difference > 0) {
+            // The native transfer can close the window. An actual matching
+            // hero increase is enough then; never access a deactivated source.
+            sourceDecrease = 1;
+        }
+        const int moved = InventoryNative::ConfirmOne(deal->buy, difference, sourceDecrease, receipt.received);
         if (moved <= 0) return 0;
         if (deal->reserved) {
-            history.SetForSale(lot.instance, reserved - static_cast<int>((std::min)(std::int64_t(reserved), moved)));
+            history.SetForSale(lot.instance, reserved - (std::min)(reserved, moved));
         }
         deal->moved += moved;
         lot.received += moved;
-        if (pair.shop) deal->gold += Count(inv, currency) - gold;
-        return static_cast<int>((std::min)(std::int64_t(lot.amount), moved));
+        if (pair.shop) deal->gold += CanonicalCount(inv, currency) - gold;
+        return moved;
     }
 
     using TransferResult = InventoryTrade::TransferResult;
@@ -468,7 +482,8 @@ public:
 
     void Refresh() {
         marked.clear();
-        wallet = 0;
+        if (!pair.CanOverlay()) return;
+        wallet = pair.shop ? CanonicalCount(*pair.hero, currency) : 0;
         const EquippedGear gear(*player);
         std::map<int, int> reserved;
         std::array<bool, InventoryHistory::History::MaximumRecent> recentSeen{};
@@ -487,10 +502,7 @@ public:
                 if (!item || item->amount <= 0) continue;
                 if (!cyrillic) cyrillic = hasCyrillic(item->name.ToChar());
                 const int instance = item->GetInstance();
-                if (pair.shop && instance == currency) {
-                    if (hero) wallet += item->amount;
-                    continue;
-                }
+                if (pair.shop && instance == currency) continue;
                 const int price = !pair.shop ? 0 : hero ? SellPrice(*pair.shop, *item) : (std::max)(0, item->GetValue());
                 int held = 0;
                 if (hero && !(item->flags & ITM_FLAG_ACTIVE)) {

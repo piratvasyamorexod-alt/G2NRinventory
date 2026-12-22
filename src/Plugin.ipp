@@ -5,6 +5,7 @@
 #include "inventory_search.hpp"
 #include "inventory_search_input.hpp"
 #include "inventory_archive.hpp"
+#include "inventory_native_rules.hpp"
 #include "inventory_trade_rules.hpp"
 #include "mouse_win32.hpp"
 
@@ -36,6 +37,7 @@ constexpr unsigned long Equipped = 0xFFB7C98E;
 constexpr unsigned long Missing = 0xFFFFB797;
 constexpr int CategoryCount = static_cast<int>(Category::Count);
 
+#include "inventory_native.hpp"
 #include "inventory_tracking.hpp"
 #include "inventory_armor.hpp"
 
@@ -107,7 +109,7 @@ bool PersonalInventory(const oCItemContainer* container) {
         || screen->psizex < 480 || screen->psizey < 360 || zCMenu::GetActive()) return false;
     auto& inv = player->inventory2;
     if (!inv.IsOpen() || !inv.IsActive() || inv.IsPassive() || inv.GetMode() != INV_MODE_DEFAULT
-        || !inv.contents || !inv.rndWorld) return false;
+        || !inv.contents || !inv.rndWorld || !CanOverlayHeroInventory(inv)) return false;
     const auto& containers = oCItemContainer::contList;
     for (auto* node = containers.GetNextInList(); node; node = node->GetNextInList()) {
         auto* other = node->GetData();
@@ -532,7 +534,7 @@ class InventoryPanel {
             if (arrowSize > 0) DrawMarker(upgradeMarker, x, cell.y + 2, arrowSize);
         }
         if (MissingRequirements(item)) DrawMarker(lockedMarker, cell.Right() - size - 2, cell.y + 2, size);
-        else if (ReadableDocument(item) && !history.WasRead(item.GetInstance()))
+        else if (UnreadDocumentMarkersEnabled() && ReadableDocument(item) && !WasDocumentRead(item))
             DrawMarker(unreadMarker, cell.Right() - size - 2, cell.y + 2, size);
     }
 
@@ -636,13 +638,17 @@ class InventoryPanel {
             wrap(Label(ru, en) + "  " + std::to_string(value), ink);
         };
         const std::string name = item.name.ToChar();
-        wrap(name, Bright);
+        const auto recipe = NativeRecipeTooltip(item);
+        const auto title = recipe ? name + recipe->knownSuffix : name;
+        const auto* product = recipe && recipe->firstProductLine < ITM_TEXT_MAX
+            ? ExistingRecipeProduct(recipe->product) : nullptr;
+        wrap(title, Bright);
         if (!tradePrice.empty()) wrap(tradePrice, Bronze);
         if (item.flags & ITM_FLAG_ACTIVE) {
             wrap(Label(L"Экипировано", "Equipped"), Equipped);
         }
         if (ReadableDocument(item)) {
-            if (history.WasRead(item.GetInstance())) wrap(Label(L"Прочитано", "Read"), Paper);
+            if (WasDocumentRead(item)) wrap(Label(L"Прочитано", "Read"), Paper);
             else wrap(Label(L"Не прочитано", "Unread"), Bronze);
         }
         const bool weapon = Classify(item) == Category::Weapons;
@@ -701,7 +707,7 @@ class InventoryPanel {
             wrap(Label(label.ru, label.en) + (change > 0 ? "  +" : "  ") + std::to_string(change));
         }
         const std::string description = item.GetDescription().ToChar();
-        if (description != name) wrap(description);
+        if (description != name && description != title) wrap(description);
         const auto hasRequirement = [&](int attribute, int value) {
             for (int i = 0; i < ITM_COND_MAX; ++i) {
                 if (item.cond_atr[i] == attribute && item.cond_value[i] == value) return true;
@@ -723,9 +729,10 @@ class InventoryPanel {
             return false;
         };
         for (int i = 0; i < ITM_TEXT_MAX; ++i) {
-            const std::string text = item.GetText(i).ToChar();
-            if (text.empty() || text == name || text == description) continue;
-            const int value = item.GetCount(i);
+            const bool useProduct = product && i >= recipe->firstProductLine && i < ITM_TEXT_MAX - 1;
+            const std::string text = useProduct ? product->text[i].ToChar() : item.GetText(i).ToChar();
+            if (text.empty() || text == name || text == title || text == description) continue;
+            const int value = useProduct ? product->count[i] : item.GetCount(i);
             const auto label = InventoryTrade::StatLabel(text);
             if (repeatsProtection(label, value)) continue;
             if (value > 0 && ((weapon && value == damage && label == Label(L"Урон", "Damage"))
@@ -1072,7 +1079,8 @@ public:
                 entries.push_back({index, categoryOfItem, categoryOfItem == Category::Weapons ? WeaponDamage(*item) : 0, rank, amount});
             }
         }
-        if (history.HasSale() && inv.GetNumItemsInPackString() == 0) history.ReconcileSale(ownedForSale);
+        if (history.HasSale() && CanOverlayHeroInventory(inv) && inv.GetNumItemsInPackString() == 0)
+            history.ReconcileSale(ownedForSale);
         if (!nativeItems.empty()) cyrillic = foundCyrillic;
         InventoryLayout::Sort(entries, category);
         firstRow = std::clamp(firstRow, 0, grid.LastRow(static_cast<int>(entries.size())));
@@ -1542,13 +1550,14 @@ bool CloseSession(bool reacquire = true) {
 }
 
 bool PreparePairSession(const InventoryPair& pair) {
+    if (!pair.CanOverlay()) { CloseSession(); return false; }
     if (session && session->trade.Pair().Matches(pair)) return true;
     CloseSession();
     auto next = std::make_unique<InventorySession>();
     if (!next->trade.Open(pair)) return false;
     auto& inv = *pair.hero;
     if (inv.GetNumItemsInPackString() > 0) inv.UnpackAllItems();
-    if (!pair.IsActive()) return false;
+    if (!pair.CanOverlay()) return false;
     next->trade.Refresh();
     next->trade.Layout();
     session = next.release();
@@ -1579,7 +1588,7 @@ auto KeyHook = Union::CreateHook(
 bool IsLootInput(oCItemContainer* container) {
     if (!session) return false;
     const auto& pair = session->trade.Pair();
-    return pair.IsLoot() && pair.Contains(container) && pair.IsActive();
+    return pair.IsLoot() && pair.Contains(container) && pair.CanOverlay();
 }
 
 int HandleLootKey(int key) {
@@ -1875,7 +1884,8 @@ auto TradeKeyHook = Union::CreateHook(
     SIGNATURE_OF(&oCViewDialogTrade::HandleEvent), &TradeKey, Union::HookType::Hook_Detours);
 
 int __fastcall TradeKey(oCViewDialogTrade* dialog, void* edx, int key) {
-    if (!session || session->trade.Pair().shop != dialog || ActiveTrade() != dialog) return TradeKeyHook(dialog, edx, key);
+    if (!session || session->trade.Pair().shop != dialog || !session->trade.Pair().CanOverlay())
+        return TradeKeyHook(dialog, edx, key);
     if (!session->HasFocus()) return TRUE;
     const bool wasConfirming = session->trade.HasConfirmation();
     if (key == KEY_RETURN || key == KEY_NUMPADENTER) session->trade.Refresh();
@@ -1895,6 +1905,8 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
     }
     // The first container draw can run in the same frame as Open, before the next input poll.
     const auto pair = CurrentInventoryPair();
+    if (session && ((!session->trade.Pair().other && container == (player ? &player->inventory2 : nullptr)
+            && !PersonalInventory(container)) || (pair.other && !pair.CanOverlay()))) CloseSession();
     if (pair.other && pair.Contains(container) && PreparePairSession(pair)) {
         if (container == pair.hero) session->trade.Draw(session->Position());
         return;
@@ -2013,6 +2025,7 @@ auto PollHook = Union::CreateHook(
 void __cdecl PollInventory() {
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
+    FinalizeNativeStockRefresh();
     if (!InventoryAvailable()) {
         if (AppearanceAvailable()) SyncHelmetAppearance();
         return;
@@ -2043,6 +2056,7 @@ void __cdecl PollInventory() {
         if (!next->panel.Ready()) return;
         // The engine owns these stacks. Materialize them once so every category can be listed.
         if (inv.GetNumItemsInPackString() > 0) inv.UnpackAllItems();
+        if (!PersonalInventory(&inv)) return;
         next->panel.Layout();
         next->panel.Refresh(inv);
         session = next.release();

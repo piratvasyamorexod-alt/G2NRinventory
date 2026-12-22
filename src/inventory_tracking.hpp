@@ -7,12 +7,107 @@ bool trackingPaused = false;
 bool usingItemState = false;
 int directDocument = -1;
 
-bool ReadableDocument(oCItem& item) {
-    return (item.mainflag & ITM_CAT_DOCS) && item.GetStateEffectFunc(0) >= 0;
+zCPar_Symbol* NativeReadStates() {
+    auto* states = NativeInt("DOCUMENTSREADSTATES", false, 2);
+    auto* maximum = NativeInt("MAX_DOCUMENTSREADSTATES", true);
+    if (!states || !maximum || maximum->ele != 1 || NativeValue(*maximum) != static_cast<int>(states->ele)
+        || !NativeFunction("OCITEM__GETSTATEEFFECTFUNC_HOOK", 0)) return nullptr;
+    return states;
+}
+
+bool ReadableDocument(const oCItem& item) {
+    // The engine getter is a gameplay action in some script packs, not a pure getter.
+    if (!(item.mainflag & ITM_CAT_DOCS)) return false;
+    if (item.onState[0] > 0) return true;
+    const auto* states = NativeReadStates();
+    return states && InventoryNative::ReadIndex(item.nutrition, states->ele);
+}
+
+bool WasDocumentRead(oCItem& item) {
+    if (auto* states = NativeReadStates(); states && InventoryNative::ReadIndex(item.nutrition, states->ele))
+        return NativeValue(*states, item.nutrition) != 0;
+    return history.WasRead(item.GetInstance());
+}
+
+bool UnreadDocumentMarkersEnabled() {
+    if (NativeReadStates()) {
+        auto* enabled = NativeInt("UNREADDOCUMENTSLABELENABLED", true);
+        if (enabled && enabled->ele == 1) return NativeValue(*enabled) != 0;
+    }
+    return true;
 }
 
 int DocumentInstance(oCItem* item) {
     return item && ReadableDocument(*item) ? item->GetInstance() : -1;
+}
+
+// Scoped evidence used only for a native one-item transfer. It is not a
+// second delivery path and never creates, removes or changes an item.
+struct NativeTransferReceipt {
+    oCNpcInventory* target;
+    int instance;
+    bool received = false;
+    NativeTransferReceipt* previous;
+    static inline NativeTransferReceipt* current = nullptr;
+    NativeTransferReceipt(oCNpcInventory* inv, int id)
+        : target(inv), instance(id), previous(std::exchange(current, this)) {}
+    ~NativeTransferReceipt() { current = previous; }
+};
+
+std::map<int, InventoryNative::RebuiltStock> nativeStockChanges;
+oCNpcInventory* rebuildingInventory = nullptr;
+
+bool NativeTimedStock(int instance) {
+    if (!parser || !NativeFunction("REFRESHTIMEDPOTIONININVENTORY", 1)
+        || !NativeFunction("TIMEDPOTIONSBUFF_APPLY", 0)) return false;
+    auto* scriptItem = parser->GetSymbol(instance);
+    if (!scriptItem || scriptItem->type != zPAR_TYPE_INSTANCE) return false;
+    constexpr std::string_view refreshItems[] = {
+        "ITPO_TIMED_STR", "ITPO_TIMED_STR2", "ITPO_TIMED_DEX", "ITPO_TIMED_DEX2",
+        "ITPO_TIMED_HEALTH", "ITPO_TIMED_HEALTH2", "ITPO_TIMED_MANA", "ITPO_TIMED_MANA2",
+        "ITPO_TIMED_MAGIC", "ITPO_TIMED_MAGIC2", "ITFO_WANTEDPOSTER_PUMA", "ITFO_WANTEDPOSTER_SHADOWBEAST",
+        "ITFO_WANTEDPOSTER_BEAR", "ITFO_PUMPKIN_TART", "ITFO_PUMPKIN_PIE"
+    };
+    return std::find(std::begin(refreshItems), std::end(refreshItems),
+                     std::string_view(scriptItem->name.ToChar())) != std::end(refreshItems);
+}
+
+void ResetNativeStockRefresh() {
+    rebuildingInventory = nullptr;
+    nativeStockChanges.clear();
+}
+
+void FinalizeNativeStockRefresh() {
+    if (player && rebuildingInventory == &player->inventory2) {
+        auto& inv = player->inventory2;
+        for (const auto& [instance, change] : nativeStockChanges) {
+            if (!change.inserted) continue;
+            const int after = CanonicalCount(inv, instance);
+            if (change.IsAcquisition(after)) history.Acquire(instance);
+            if (inv.GetNumItemsInPackString() == 0) {
+                history.CapForSale(instance, CanonicalCount(inv, instance, true));
+            }
+        }
+    }
+    ResetNativeStockRefresh();
+}
+
+oCItem* __fastcall NativeRemoveByInstance(oCNpc*, void*, int, int);
+auto NativeRemoveByInstanceHook = Union::CreateHook(
+    SIGNATURE_OF(static_cast<oCItem* (oCNpc::*)(int, int)>(&oCNpc::RemoveFromInv)),
+    &NativeRemoveByInstance, Union::HookType::Hook_Detours);
+
+oCItem* __fastcall NativeRemoveByInstance(oCNpc* npc, void* edx, int instance, int amount) {
+    if (!trackingPaused && player == npc && player && amount > 0 && NativeTimedStock(instance)) {
+        auto& inv = npc->inventory2;
+        const int before = CanonicalCount(inv, instance);
+        if (before > 0) {
+            if (rebuildingInventory != &inv) ResetNativeStockRefresh();
+            rebuildingInventory = &inv;
+            nativeStockChanges.try_emplace(instance, InventoryNative::RebuiltStock{before});
+        }
+    }
+    return NativeRemoveByInstanceHook(npc, edx, instance, amount);
 }
 
 constexpr auto InventorySaveFile = L"G2NRINVENTORY.SAV";
@@ -138,6 +233,7 @@ void LogInventorySave(std::string_view operation, int slot, std::string_view out
 }
 
 void SaveInventory(oCSavegameManager* manager, int slot) {
+    FinalizeNativeStockRefresh();
     const auto directory = InventorySaveFolder(manager, slot);
     const auto path = directory / InventorySaveFile;
     const bool written = !directory.empty() && WriteHistory(path);
@@ -149,6 +245,7 @@ void SaveInventory(oCSavegameManager* manager, int slot) {
 }
 
 void RestoreInventory(oCSavegameManager* manager, int slot) {
+    ResetNativeStockRefresh();
     history = {};
     InvalidateArmorAppearance();
     const auto directory = InventorySaveFolder(manager, slot);
@@ -223,6 +320,7 @@ auto LoadHistoryHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::LoadSavegame), &LoadHistory, Union::HookType::Hook_Detours);
 
 void __fastcall LoadHistory(oCGame* game, void* edx, int slot, int globals) {
+    ResetNativeStockRefresh();
     const bool previous = std::exchange(trackingPaused, true);
     if (game == ogame) RestoreHelmetVisual();
     LoadHistoryHook(game, edx, slot, globals);
@@ -238,6 +336,7 @@ auto NewGameHook = Union::CreateHook(
 
 void __fastcall NewGame(oCGame* game, void* edx, int slot, const zSTRING& world) {
     if (game == ogame) RestoreHelmetVisual();
+    ResetNativeStockRefresh();
     history = {};
     InvalidateArmorAppearance();
     NewGameHook(game, edx, slot, world);
@@ -261,6 +360,15 @@ oCItem* __fastcall TrackInsert(oCNpcInventory* inv, void* edx, oCItem* item) {
     if (trackingPaused || !player || inv != &player->inventory2 || !item || item->amount <= 0
         || item == player->interactItem) return InsertHook(inv, edx, item);
     const int instance = item->GetInstance();
+    if (auto* receipt = NativeTransferReceipt::current; receipt && receipt->target == inv && receipt->instance == instance)
+        receipt->received = true;
+    if (rebuildingInventory == inv) {
+        auto change = nativeStockChanges.find(instance);
+        if (change != nativeStockChanges.end()) {
+            change->second.inserted = true;
+            return InsertHook(inv, edx, item);
+        }
+    }
     const bool reconcileSale = history.ForSale(instance) > 0 && inv->GetNumItemsInPackString() == 0;
     int owned = 0;
     for (auto* node = inv->inventory.GetNextInList(); node; node = node->GetNextInList()) {
