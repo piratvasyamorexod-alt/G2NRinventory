@@ -72,3 +72,14 @@ assert capture.index("ReleaseInventoryDirectInput(*zinput, enabled);") < capture
 assert "mouseHandoff.End(zinput)" in hero
 assert "slots[8]" in mouse and "SUCCEEDED(" in mouse
 assert "center && GetCursorPos(&initial) && !PtInRect(&client, initial)" in mouse
+
+assert hero.count("key = NormalizePairInventoryKey(key, session->trade);") == 2
+assert hero.count("InventorySearchBlocksKey(key) || !session->HasFocus()") == 2
+assert "key >= MIN_MOUSE_BTNS_AND_CODES && key < MAX_MOUSE_BTNS_AND_CODES" in hero
+assert "BoundPairKey(zinput->GetFirstBindedLogicalKey(key), loot)" in hero
+assert "case zLOGICKEY_ACTION: return PairKey::Confirm;" in hero
+assert "case zLOGICKEY_STRAFERIGHT: return PairKey::Right;" in hero
+assert "panel.IsEditingQuantity()" in hero
+assert "bool IsEditingQuantity() const { return deal && !deal->started && deal->typing; }" in trade
+assert "nativeCategoryLease && !categoryReleasePending" in hero
+assert "if (InventoryInput::OwnsNativeCategoryShortcut(ownsNativeLease, shift, true)) return TRUE;" in hero

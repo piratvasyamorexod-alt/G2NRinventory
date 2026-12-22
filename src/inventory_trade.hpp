@@ -583,6 +583,7 @@ public:
     }
 
     bool HasConfirmation() const { return deal.has_value(); }
+    bool IsEditingQuantity() const { return deal && !deal->started && deal->typing; }
 
     bool Click(POINT point) {
         if (deal) {

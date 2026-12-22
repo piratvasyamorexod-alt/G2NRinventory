@@ -1,5 +1,6 @@
 #include "../src/inventory_native_rules.hpp"
 #include "../src/inventory_mouse_handoff.hpp"
+#include "../src/inventory_input_router.hpp"
 
 #include <cassert>
 #include <vector>
@@ -20,6 +21,25 @@ constexpr bool CoverMouseHandoff() {
     return lease.End(&replacement);
 }
 static_assert(CoverMouseHandoff());
+
+constexpr bool CoverPairRouting() {
+    using namespace InventoryInput;
+    return OwnsNativeCategoryShortcut(true, true, true)
+        && !OwnsNativeCategoryShortcut(false, true, true)
+        && !OwnsNativeCategoryShortcut(true, false, true)
+        && !OwnsNativeCategoryShortcut(true, true, false)
+        && RoutePairKey(true, false, false, PairKey::Confirm) == PairKey::AsIs
+        && RoutePairKey(false, true, false, PairKey::Confirm) == PairKey::AsIs
+        && RoutePairKey(false, false, true, PairKey::Confirm) == PairKey::AsIs
+        && RoutePairKey(false, false, true, PairKey::Left) == PairKey::AsIs
+        && RoutePairKey(false, false, true, PairKey::Close) == PairKey::Close
+        && RoutePairKey(false, false, true, PairKey::Close, true) == PairKey::AsIs
+        && RoutePairKey(false, false, false, PairKey::Confirm) == PairKey::Confirm
+        && RoutePairKey(false, false, false, PairKey::Up) == PairKey::Up
+        && RoutePairKey(false, false, false, PairKey::Right) == PairKey::Right
+        && RoutePairKey(false, false, false, PairKey::AsIs) == PairKey::AsIs;
+}
+static_assert(CoverPairRouting());
 
 int main() {
     // No script capability in Gothic II NotR or Odyssee: canonical list is all.

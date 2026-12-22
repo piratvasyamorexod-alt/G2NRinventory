@@ -6,6 +6,7 @@
 #include "inventory_search_input.hpp"
 #include "inventory_archive.hpp"
 #include "inventory_native_rules.hpp"
+#include "inventory_input_router.hpp"
 #include "inventory_trade_rules.hpp"
 #include "mouse_win32.hpp"
 
@@ -123,14 +124,16 @@ bool PersonalInventory(const oCItemContainer* container) {
     return PersonalInventoryContext(container) && CanOverlayHeroInventory(player->inventory2);
 }
 
-void EditQuantityDigits(std::string& digits, bool& replaceText, int key) {
+int QuantityDigit(int key) {
     constexpr std::array<int, 10> numpad{KEY_NUMPAD0, KEY_NUMPAD1, KEY_NUMPAD2, KEY_NUMPAD3,
         KEY_NUMPAD4, KEY_NUMPAD5, KEY_NUMPAD6, KEY_NUMPAD7, KEY_NUMPAD8, KEY_NUMPAD9};
-    int digit = -1;
-    if (key >= KEY_1 && key <= KEY_0) digit = (key - KEY_1 + 1) % 10;
-    else if (const auto it = std::find(numpad.begin(), numpad.end(), key); it != numpad.end()) {
-        digit = static_cast<int>(it - numpad.begin());
-    }
+    if (key >= KEY_1 && key <= KEY_0) return (key - KEY_1 + 1) % 10;
+    const auto it = std::find(numpad.begin(), numpad.end(), key);
+    return it != numpad.end() ? static_cast<int>(it - numpad.begin()) : -1;
+}
+
+void EditQuantityDigits(std::string& digits, bool& replaceText, int key) {
+    const int digit = QuantityDigit(key);
     if (digit < 0 && key != KEY_BACK && key != KEY_DELETE) return;
     if (std::exchange(replaceText, false) || key == KEY_DELETE) digits.clear();
     else if (key == KEY_BACK && !digits.empty()) digits.pop_back();
@@ -1622,12 +1625,50 @@ bool IsLootInput(oCItemContainer* container) {
     return pair.IsLoot() && pair.Contains(container) && pair.CanOverlay();
 }
 
-int HandleLootKey(int key) {
-    if (!session->HasFocus() || session->closeLootRequested) return TRUE;
-    if (zinput && key != KEY_TAB && (key != KEY_R || !session->trade.Pair().CanTakeAll())) {
-        const auto logical = zinput->GetFirstBindedLogicalKey(key);
-        if (logical == zLOGICKEY_END || logical == zLOGICKEY_INVENTORY) key = KEY_ESCAPE;
+bool InventorySearchBlocksKey(int key);
+
+InventoryInput::PairKey BoundPairKey(unsigned short logical, bool loot) {
+    using InventoryInput::PairKey;
+    switch (logical) {
+    case zLOGICKEY_LEFT:
+    case zLOGICKEY_STRAFELEFT: return PairKey::Left;
+    case zLOGICKEY_RIGHT:
+    case zLOGICKEY_STRAFERIGHT: return PairKey::Right;
+    case zLOGICKEY_UP: return PairKey::Up;
+    case zLOGICKEY_DOWN: return PairKey::Down;
+    case zLOGICKEY_ACTION: return PairKey::Confirm;
+    case zLOGICKEY_END:
+    case zLOGICKEY_INVENTORY: return loot ? PairKey::Close : PairKey::AsIs;
+    default: return PairKey::AsIs;
     }
+}
+
+int NormalizePairInventoryKey(int key, const TradePanel& panel) {
+    if (!zinput) return key;
+    using InventoryInput::PairKey;
+    const bool loot = panel.Pair().IsLoot();
+    const bool mouse = key >= MIN_MOUSE_BTNS_AND_CODES && key < MAX_MOUSE_BTNS_AND_CODES;
+    const bool dedicated = key == KEY_ESCAPE || key == KEY_TAB || key == KEY_RETURN || key == KEY_NUMPADENTER
+        || key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN
+        || (key == KEY_R && panel.Pair().CanTakeAll());
+    const bool typing = panel.IsEditingQuantity();
+    const bool textKey = typing && (key == KEY_BACK || key == KEY_DELETE || QuantityDigit(key) >= 0);
+    const auto mapped = InventoryInput::RoutePairKey(dedicated, mouse, typing,
+        BoundPairKey(zinput->GetFirstBindedLogicalKey(key), loot), textKey);
+    switch (mapped) {
+    case PairKey::Left: return KEY_LEFT;
+    case PairKey::Right: return KEY_RIGHT;
+    case PairKey::Up: return KEY_UP;
+    case PairKey::Down: return KEY_DOWN;
+    case PairKey::Confirm: return KEY_RETURN;
+    case PairKey::Close: return KEY_ESCAPE;
+    default: return key;
+    }
+}
+
+int HandleLootKey(int key) {
+    if (InventorySearchBlocksKey(key) || !session->HasFocus() || session->closeLootRequested) return TRUE;
+    key = NormalizePairInventoryKey(key, session->trade);
     const bool wasConfirming = session->trade.HasConfirmation();
     if (key == KEY_RETURN || key == KEY_NUMPADENTER) session->trade.Refresh();
     if (wasConfirming && !session->trade.HasConfirmation()) return TRUE;
@@ -1780,6 +1821,8 @@ void InventoryHelpKey(oCNpcInventory& inv) {
 
 InventorySearch::KeyboardCapture searchKeyboard;
 
+bool InventorySearchBlocksKey(int key) { return searchKeyboard.Blocks(key); }
+
 // G2A 2.6 fix. Ikarus MEM_KeyPressed reads this byte table directly, and
 // MEM_InsertKeyEvent inserts into this zCArray<int>. A handled event alone
 // therefore cannot hide the press from camera controls and scripts.
@@ -1886,6 +1929,15 @@ int __fastcall InventoryKey(oCNpcInventory* inv, void* edx, int key) {
         player->CloseInventory();
         return TRUE;
     }
+    // Native Archolos Home/End + Shift would switch CATINV away from the
+    // canonical list behind our lease. Leave those shortcuts alone outside it.
+    if (key == KEY_HOME || key == KEY_END) {
+        const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0
+            || zinput->KeyPressed(KEY_LSHIFT) || zinput->KeyPressed(KEY_RSHIFT);
+        const bool ownsNativeLease = nativeCategoryLease && !categoryReleasePending
+            && CurrentCategoryApi(nativeCategoryLease->api) && NativeModes(nativeCategoryLease->api).IsAll();
+        if (InventoryInput::OwnsNativeCategoryShortcut(ownsNativeLease, shift, true)) return TRUE;
+    }
     if (logical == zLOGICKEY_INVENTORY) return KeyHook(inv, edx, key);
     if (key >= MIN_MOUSE_BTNS && key < MAX_MOUSE_BTNS) return TRUE;
     if ((logical == zLOGICKEY_ACTION || logical == zLOGICKEY_SMOVE) && !panel.SelectNative(*inv)) return TRUE;
@@ -1917,7 +1969,8 @@ auto TradeKeyHook = Union::CreateHook(
 int __fastcall TradeKey(oCViewDialogTrade* dialog, void* edx, int key) {
     if (!session || session->trade.Pair().shop != dialog || !session->trade.Pair().CanOverlay())
         return TradeKeyHook(dialog, edx, key);
-    if (!session->HasFocus()) return TRUE;
+    if (InventorySearchBlocksKey(key) || !session->HasFocus()) return TRUE;
+    key = NormalizePairInventoryKey(key, session->trade);
     const bool wasConfirming = session->trade.HasConfirmation();
     if (key == KEY_RETURN || key == KEY_NUMPADENTER) session->trade.Refresh();
     if (wasConfirming && !session->trade.HasConfirmation()) return TRUE;
