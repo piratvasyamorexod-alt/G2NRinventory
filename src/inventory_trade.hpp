@@ -61,7 +61,8 @@ struct InventoryPair {
         // A regular chest has a separate backup pointer while native CATINV
         // owns a filtered list. Fail closed even in a transient category zero.
         if (other->GetMode() == INV_MODE_CONTAINER && NativeInventoryCategory().has_value()) {
-            auto* backup = NativeInt("_CATINV_BACKUPLIST", false);
+            // Ikarus stores this runtime pointer in a const-flagged symbol.
+            auto* backup = NativeInt("_CATINV_BACKUPLIST", true);
             if (backup && backup->ele == 1 && NativeValue(*backup) != 0) return false;
         }
         return true;
