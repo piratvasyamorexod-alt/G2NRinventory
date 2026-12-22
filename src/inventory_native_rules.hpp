@@ -10,6 +10,18 @@
 
 namespace InventoryNative {
 
+struct CategoryModes {
+    int g1 = 0;
+    int active = 0;
+    constexpr bool IsAll() const { return g1 == 0 && active == 0; }
+};
+
+inline CategoryModes RestoreCategoryModes(CategoryModes saved, CategoryModes observed) {
+    const int g1 = observed.g1 ? observed.g1 : saved.g1;
+    const int active = observed.active ? observed.active : saved.active;
+    return {g1, (std::max)(g1, active)};
+}
+
 inline bool CanOverlay(bool canonicalHeroList, std::optional<int> category, bool requiresNative = false) {
     return canonicalHeroList && !category.value_or(0) && !requiresNative;
 }

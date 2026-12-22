@@ -12,6 +12,13 @@ int main() {
     assert(CanOverlay(true, 0));
     // Archolos native G1 mode: never consume input on partial lists.
     assert(!CanOverlay(true, 1));
+    const CategoryModes gothicOne{1, 3};
+    const CategoryModes overlay{};
+    assert(overlay.IsAll() && CanOverlay(true, overlay.active));
+    const auto restored = RestoreCategoryModes(gothicOne, overlay);
+    assert(restored.g1 == 1 && restored.active == 3);
+    const auto movedByNative = RestoreCategoryModes(gothicOne, {0, 5});
+    assert(movedByNative.g1 == 1 && movedByNative.active == 5);
     assert(!CanOverlay(false, 0));
     assert(ReadIndex(1, 800) && ReadIndex(31, 800) && ReadIndex(799, 800));
     assert(!ReadIndex(0, 800) && !ReadIndex(-1, 800) && !ReadIndex(800, 800));

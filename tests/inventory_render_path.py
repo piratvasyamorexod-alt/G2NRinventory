@@ -50,6 +50,13 @@ assert "Refresh();" in trade and "if (!pair.CanOverlay()) return;" in take_all
 assert "source.GetSelectedItem() != selected" in transfer
 assert "NativeTransferReceipt receipt" in transfer and "receipt.received" in transfer
 assert "CanOverlayHeroInventory(inv) && inv.GetNumItemsInPackString() == 0" in hero
-assert "if (!pair.CanOverlay()) { CloseSession(); return false; }" in hero
+assert "AcquireNativeCategoryLease(inv, pair.other)" in hero
+assert "AcquireNativeCategoryLease(inv)" in hero
+category = (root / "src/inventory_native_category.hpp").read_text(encoding="utf-8")
+assert "SIGNATURE_OF(&zCParser::SaveGlobalVars)" in category
+assert "ReleaseNativeCategoryLease();" in function(hero, "bool CloseSession(")
+assert category.index("WriteNativeModes(*api, {});") < category.index("UpdateNativeCategories(*api);")
+assert "if (categoryScriptDepth || rebuildingNativeCategories)" in category
+assert "SetContents(" not in category and "zoptions" not in category
 assert "CallFunc(" not in native and "SetValue(" not in native
 assert "ExistingRecipeProduct(recipe->product)" in hero

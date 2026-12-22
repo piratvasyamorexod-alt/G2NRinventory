@@ -38,6 +38,7 @@ constexpr unsigned long Missing = 0xFFFFB797;
 constexpr int CategoryCount = static_cast<int>(Category::Count);
 
 #include "inventory_native.hpp"
+#include "inventory_native_category.hpp"
 #include "inventory_tracking.hpp"
 #include "inventory_armor.hpp"
 
@@ -104,18 +105,22 @@ struct EquippedGear {
     }
 };
 
-bool PersonalInventory(const oCItemContainer* container) {
+bool PersonalInventoryContext(const oCItemContainer* container) {
     if (!player || container != &player->inventory2 || !screen || !screen->GetFont()
         || screen->psizex < 480 || screen->psizey < 360 || zCMenu::GetActive()) return false;
     auto& inv = player->inventory2;
     if (!inv.IsOpen() || !inv.IsActive() || inv.IsPassive() || inv.GetMode() != INV_MODE_DEFAULT
-        || !inv.contents || !inv.rndWorld || !CanOverlayHeroInventory(inv)) return false;
+        || !inv.contents || !inv.rndWorld) return false;
     const auto& containers = oCItemContainer::contList;
     for (auto* node = containers.GetNextInList(); node; node = node->GetNextInList()) {
         auto* other = node->GetData();
         if (other && other != &inv && other->IsOpen()) return false;
     }
     return true;
+}
+
+bool PersonalInventory(const oCItemContainer* container) {
+    return PersonalInventoryContext(container) && CanOverlayHeroInventory(player->inventory2);
 }
 
 void EditQuantityDigits(std::string& digits, bool& replaceText, int key) {
@@ -1538,26 +1543,34 @@ bool AppearanceAvailable() {
 }
 
 bool InventoryAvailable() {
-    return AppearanceAvailable() && !inMainMenu && !closingInventory;
+    return AppearanceAvailable() && !inMainMenu && !closingInventory && !rebuildingNativeCategories;
 }
 
 bool CloseSession(bool reacquire = true) {
     std::unique_ptr<InventorySession> closing(std::exchange(session, nullptr));
-    if (!closing) return false;
-    closing->panel.BlurSearch();
-    if (!closing->trade.Pair().other) closing->panel.RememberPosition();
-    return closing->StopMouse(reacquire);
+    bool restoreMouse = false;
+    if (closing) {
+        closing->panel.BlurSearch();
+        if (!closing->trade.Pair().other) closing->panel.RememberPosition();
+        restoreMouse = closing->StopMouse(reacquire);
+    }
+    ReleaseNativeCategoryLease();
+    return restoreMouse;
 }
 
 bool PreparePairSession(const InventoryPair& pair) {
-    if (!pair.CanOverlay()) { CloseSession(); return false; }
-    if (session && session->trade.Pair().Matches(pair)) return true;
+    if (session && session->trade.Pair().Matches(pair) && pair.CanOverlay()) return true;
     CloseSession();
+    if (!pair.IsActive()) return false;
     auto next = std::make_unique<InventorySession>();
     if (!next->trade.Open(pair)) return false;
     auto& inv = *pair.hero;
+    if (!AcquireNativeCategoryLease(inv, pair.other) || !pair.CanOverlay()) {
+        ReleaseNativeCategoryLease();
+        return false;
+    }
     if (inv.GetNumItemsInPackString() > 0) inv.UnpackAllItems();
-    if (!pair.CanOverlay()) return false;
+    if (!pair.CanOverlay()) { ReleaseNativeCategoryLease(); return false; }
     next->trade.Refresh();
     next->trade.Layout();
     session = next.release();
@@ -1574,6 +1587,8 @@ void ReleaseInventoryUi(bool reacquireMouse = false) {
     delete std::exchange(hotbar, nullptr);
     functionHeld.fill(false);
 }
+
+void ResetInventoryUiForWorld() { ReleaseInventoryUi(); }
 
 void BeginInventoryShutdown() {
     if (std::exchange(shuttingDown, true)) return;
@@ -2023,6 +2038,8 @@ auto PollHook = Union::CreateHook(
     reinterpret_cast<void*>(0x007A55C0), &PollInventory, Union::HookType::Hook_Detours);
 
 void __cdecl PollInventory() {
+    if (categoryReleasePending) ReleaseNativeCategoryLease();
+    if (nativeCategoryLease && !InventoryMouse::HasFocus(hWndApp)) CloseSession(false);
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
     FinalizeNativeStockRefresh();
@@ -2046,17 +2063,18 @@ void __cdecl PollInventory() {
         return;
     }
     if (session && session->trade.Pair().other) CloseSession();
-    if (!player || !PersonalInventory(&player->inventory2)) {
+    if (!player || !PersonalInventoryContext(&player->inventory2)) {
         CloseSession();
         return;
     }
     auto& inv = player->inventory2;
+    if (session && !PersonalInventory(&inv)) CloseSession();
     if (!session) {
         auto next = std::make_unique<InventorySession>();
-        if (!next->panel.Ready()) return;
+        if (!next->panel.Ready() || !AcquireNativeCategoryLease(inv)) return;
         // The engine owns these stacks. Materialize them once so every category can be listed.
         if (inv.GetNumItemsInPackString() > 0) inv.UnpackAllItems();
-        if (!PersonalInventory(&inv)) return;
+        if (!PersonalInventory(&inv)) { ReleaseNativeCategoryLease(); return; }
         next->panel.Layout();
         next->panel.Refresh(inv);
         session = next.release();
