@@ -1557,6 +1557,17 @@ bool inMainMenu = false;
 bool closingInventory = false;
 std::array<bool, HotbarSlots> functionHeld{};
 
+struct PackedHotbarEpoch {
+    oCNpcInventory* owner = nullptr;
+    zCWorld* world = nullptr;
+    zCParser* scripts = nullptr;
+    std::string packed;
+    std::array<int, HotbarSlots> bindings{};
+    InventoryNative::PackedPreviewDelay delay;
+};
+
+PackedHotbarEpoch packedHotbarEpoch;
+
 bool AppearanceAvailable() {
     return !shuttingDown && !endingGameSession && (!gameMan || !gameMan->exitGame);
 }
@@ -1604,6 +1615,7 @@ HotbarPanel& GetHotbar() {
 void ReleaseInventoryUi(bool reacquireMouse = false) {
     CloseSession(reacquireMouse);
     delete std::exchange(hotbar, nullptr);
+    packedHotbarEpoch = {};
     functionHeld.fill(false);
 }
 
@@ -2111,6 +2123,58 @@ void __fastcall CloseInventory(oCNpcInventory* inv, void* edx) {
     }
 }
 
+void RefreshPackedHotbarPreviews() {
+    // Only the ordinary input/game loop after native polling may materialize
+    // stored items. Never do this from HUD render, save/load, or another UI.
+    if (!InventoryAvailable() || packedPreviewLoadDepth || trackingPaused || helmetVisualPaused
+        || session || nativeCategoryLease || categoryReleasePending || !player) {
+        packedHotbarEpoch.delay.Defer();
+        return;
+    }
+    auto& inv = player->inventory2;
+    const auto& bindings = history.Hotbar();
+    const int length = inv.packString.Length();
+    if (length <= 0 || static_cast<std::size_t>(length) > InventoryNative::MaxPlainPackBytes
+        || std::none_of(bindings.begin(), bindings.end(), [](int id) { return id >= 0; })) {
+        if (packedHotbarEpoch.owner) packedHotbarEpoch = {};
+        return;
+    }
+    if (!HotbarInWorld() || ogame->loadNextLevel || !zinput || !parser || !parser->compiled
+        || player->GetInteractMob() || player->interactItem || zCCSCamera::playing > 0
+        || oCDocumentManager::GetDocumentManager().GetEnableHandleEvent()
+        || (zCConsole::cur_console && zCConsole::cur_console->IsVisible())
+        || !InventoryMouse::HasFocus(hWndApp) || NativeInventoryLocked(player)) {
+        packedHotbarEpoch.delay.Defer();
+        return;
+    }
+    auto* world = player->GetHomeWorld();
+    if (world != ogame->GetWorld() || inv.contents != &inv.inventory) {
+        packedHotbarEpoch.delay.Defer();
+        return;
+    }
+    const std::string_view pack(inv.packString.ToChar(), static_cast<std::size_t>(length));
+    if (packedHotbarEpoch.owner != &inv || packedHotbarEpoch.world != world || packedHotbarEpoch.scripts != parser
+        || packedHotbarEpoch.packed != pack || packedHotbarEpoch.bindings != bindings) {
+        packedHotbarEpoch = {&inv, world, parser, std::string(pack), bindings, {}};
+    }
+    if (packedHotbarEpoch.delay.checked) return;
+    if (!CategoryVmIdle()) {
+        packedHotbarEpoch.delay.Defer();
+        return;
+    }
+    if (!packedHotbarEpoch.delay.CheckOnce(GetTickCount64())) return;
+    // Do not unpack unrelated stock merely because it's there. Ideally the
+    // bound stack is already materialized, or does not exist in this save.
+    for (const int id : bindings) {
+        if (id < 0) continue;
+        const auto stock = StockFor(inv, id);
+        if (stock.item || !InventoryNative::NeedsPackedPreview(id, false, PackedHotbarAmount(inv, id), stock.remainingReservation))
+            continue;
+        if (NativeUnpackReadyForPreview(inv) && IsPlainHotbarPack(inv, pack)) UnpackHotbarStock(inv);
+        return;
+    }
+}
+
 void __cdecl PollInventory();
 auto PollHook = Union::CreateHook(
     reinterpret_cast<void*>(0x007A55C0), &PollInventory, Union::HookType::Hook_Detours);
@@ -2121,6 +2185,7 @@ void __cdecl PollInventory() {
     for (int i = 0; i < HotbarSlots; ++i) if (!(GetAsyncKeyState(VK_F1 + i) & 0x8000)) functionHeld[i] = false;
     PollHook();
     FinalizeNativeStockRefresh();
+    RefreshPackedHotbarPreviews();
     if (!InventoryAvailable()) {
         if (AppearanceAvailable()) SyncHelmetAppearance();
         return;

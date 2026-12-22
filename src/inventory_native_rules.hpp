@@ -103,6 +103,65 @@ inline constexpr int AvailablePackedStock(int count, int remainingReservation) {
     return count > remainingReservation && remainingReservation >= 0 ? count - remainingReservation : 0;
 }
 
+inline constexpr bool NeedsPackedPreview(int id, bool liveModel, int packed, int remainingReservation) {
+    return id >= 0 && !liveModel && AvailablePackedStock(packed, remainingReservation) > 0;
+}
+
+// The stock archive writes INSTANCE:amount records separated by commas.
+inline constexpr std::size_t MaxPlainPackBytes = 256 * 1024;
+template<class Visit>
+bool VisitPlainPack(std::string_view pack, Visit visit) {
+    if (pack.empty() || pack.size() > MaxPlainPackBytes) return false;
+    for (unsigned records = 0;; ++records) {
+        const auto comma = pack.find(',');
+        const auto record = pack.substr(0, comma);
+        const auto colon = record.find(':');
+        if (records == 4096 || colon == 0 || colon == std::string_view::npos || colon + 1 == record.size()) return false;
+        const auto name = record.substr(0, colon);
+        if (!((name.front() >= 'A' && name.front() <= 'Z') || (name.front() >= 'a' && name.front() <= 'z')
+            || name.front() == '_')) return false;
+        for (const char c : name) {
+            if (!(c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9'))) return false;
+        }
+        int count = 0;
+        for (const char c : record.substr(colon + 1)) {
+            // In particular reject a trailing E, which silently equips the item.
+            if (c < '0' || c > '9' || count > ((std::numeric_limits<int>::max)() - (c - '0')) / 10) return false;
+            count = count * 10 + (c - '0');
+        }
+        if (!count || !visit(name, count)) return false;
+        if (comma == std::string_view::npos) return true;
+        pack.remove_prefix(comma + 1);
+    }
+}
+
+struct PackedPreviewDelay {
+    std::optional<std::uint64_t> stableSince;
+    bool checked = false;
+
+    void Defer() { stableSince.reset(); }
+
+    bool CheckOnce(std::uint64_t now) {
+        if (checked) return false;
+        if (!stableSince) stableSince = now;
+        if (now - *stableSince < 24) return false;
+        checked = true;
+        return true;
+    }
+};
+
+// The exact Archolos unpack begin/end scripts only assign one int; do not
+// invoke script functions to test them or trust their names alone.
+inline bool RecognizesUnpackFlag(const unsigned char* code, std::size_t size, int value, int flag) {
+    if (!code || size < 12 || value < 0 || flag < 0
+        || code[0] != 65 || code[5] != 65 || code[10] != 9 || code[11] != 60) return false;
+    int actualValue, actualFlag;
+    std::memcpy(&actualValue, code + 1, sizeof actualValue);
+    std::memcpy(&actualFlag, code + 6, sizeof actualFlag);
+    return actualValue == value && actualFlag == flag;
+}
+
 struct RecipeFields {
     int product, talent, document;
 };

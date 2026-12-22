@@ -61,6 +61,52 @@ static_assert(AvailablePackedStock(8, 3) == 5);
 static_assert(AvailablePackedStock(3, 3) == 0);
 static_assert(AvailablePackedStock(1, 3) == 0);
 
+void CoverPackedPreviews() {
+    // Reported save: F2/F5/F8/F10 are packed, F9 has a live equipped model.
+    constexpr std::array<int, 10> ids{-1, 202, -1, -1, 205, -1, -1, 208, 209, 210};
+    constexpr std::array<int, 10> amounts{0, 7, 0, 0, 49, 0, 0, 81, 0, 1};
+    constexpr std::array<bool, 10> models{false, false, false, false, false, false, false, false, true, false};
+    for (unsigned i = 0; i < ids.size(); ++i)
+        assert(NeedsPackedPreview(ids[i], models[i], amounts[i], 0) == (amounts[i] > 0));
+    assert(!NeedsPackedPreview(205, true, 49, 0));
+    assert(!NeedsPackedPreview(205, false, 49, 49));
+    assert(!NeedsPackedPreview(-1, false, 49, 0));
+
+    std::vector<std::pair<std::string_view, int>> records;
+    const auto visit = [&](std::string_view name, int count) {
+        records.emplace_back(name, count);
+        return name != "ITMIS_MISSING";
+    };
+    assert(VisitPlainPack("ITPO_HEALTH:7,ITFO_BREAD:49,ITRW_ARROW:81,ITMI_RING:1", visit));
+    assert(records.size() == 4 && records[0].second == 7 && records[2].second == 81);
+    assert(!VisitPlainPack("ITPO_HEALTH:7,ITMI_RING:1E", visit));
+    assert(!VisitPlainPack("ITPO_HEALTH:7,ITMI_RING:-1", visit));
+    assert(VisitPlainPack("ITPO_HEALTH:2147483647", visit));
+    assert(!VisitPlainPack("ITPO_HEALTH:2147483648", visit));
+    assert(!VisitPlainPack("ITPO_HEALTH:0", visit));
+    assert(!VisitPlainPack("ITPO_HEALTH:1,", visit));
+    assert(!VisitPlainPack("ITMIS_MISSING:1", visit));
+
+    PackedPreviewDelay delay;
+    assert(!delay.CheckOnce(100)); // first safe post-native poll
+    assert(!delay.CheckOnce(110));
+    delay.Defer(); // focus loss, parser callback, trade, loading, etc.
+    assert(!delay.CheckOnce(1000));
+    assert(!delay.CheckOnce(1023));
+    assert(delay.CheckOnce(1024)); // a single native unpack can fill all four
+    assert(!delay.CheckOnce(2000));
+    delay.Defer();
+    assert(!delay.CheckOnce(3000)); // same pack epoch does not retry
+    delay = {}; // entering a new save/pack epoch
+    assert(!delay.CheckOnce(3001));
+    assert(delay.CheckOnce(3025));
+
+    const unsigned char setFlag[] = {65, 10, 0, 0, 0, 65, 20, 0, 0, 0, 9, 60};
+    assert(RecognizesUnpackFlag(setFlag, sizeof setFlag, 10, 20));
+    assert(!RecognizesUnpackFlag(setFlag, sizeof setFlag, 11, 20));
+    assert(!RecognizesUnpackFlag(setFlag, sizeof setFlag - 1, 10, 20));
+}
+
 void CoverNativeLockPredicate() {
     // Exact 2.0.1 predicate shape, deliberately shifted VM addresses and IDs.
     const std::uint32_t start = 3;
@@ -90,6 +136,7 @@ void CoverNativeLockPredicate() {
 
 int main() {
     CoverNativeLockPredicate();
+    CoverPackedPreviews();
     // No script capability in Gothic II NotR or Odyssee: canonical list is all.
     assert(CanOverlay(true, std::nullopt));
     assert(!CanOverlay(false, std::nullopt));

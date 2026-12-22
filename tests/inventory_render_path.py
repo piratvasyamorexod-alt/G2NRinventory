@@ -90,7 +90,8 @@ for forbidden in (".IsIn(", "UnpackAllItems", "Materialize", "CreateFromPackStri
     assert forbidden not in hotbar_draw, f"Hotbar rendering mutated stock through {forbidden}"
 assert "inv.GetPackedItemInfo(symbol->name, 0, amount, metadata)" in function(hotbar, "int PackedHotbarAmount(")
 assert hotbar.count("inv.UnpackAllItems();") == 1
-assert "inv.UnpackAllItems();" in function(hotbar, "void UseHotbar(")
+assert "inv.UnpackAllItems();" in function(hotbar, "void UnpackHotbarStock(")
+assert "UnpackHotbarStock(inv)" in function(hotbar, "void UseHotbar(")
 assert "NativeInventoryLocked(&npc)" in function(hotbar, "bool ConsumeInstantly(")
 assert "NativeInventoryLocked(npc)" in function(hotbar, "void UseHotbar(")
 assert "NativeInventoryLocked(player)" in function(hero, "void UseSelected(")
@@ -111,3 +112,22 @@ native_scene = function(native, "bool NativeHotbarScene(")
 assert "OCGAME__UPDATEPLAYERSTATUS_REPLACECHECKINGGLOBALCUTSCENE" in native_scene
 assert "zCCSCamera::playing <= 0" in native_scene
 assert "CallFunc" not in native_scene and "->SetValue" not in native_scene
+
+# Autoshow after native polling, never by constructing an item in Draw or Load.
+warm = function(hero, "void RefreshPackedHotbarPreviews(")
+assert "IsPlainHotbarPack(inv, pack)" in warm and "NativeUnpackReadyForPreview(inv)" in warm
+assert "CategoryVmIdle()" in warm and "packedPreviewLoadDepth" in warm
+assert "inv.contents != &inv.inventory" in warm and "NativeInventoryLocked(player)" in warm
+assert "UnpackHotbarStock(inv)" in warm and "NeedsPackedPreview(" in warm
+assert "RefreshPackedHotbarPreviews()" not in hotbar_draw
+poll = function(hero, "void __cdecl PollInventory() {")
+assert poll.index("PollHook();") < poll.index("RefreshPackedHotbarPreviews();")
+assert hero.count("RefreshPackedHotbarPreviews();") == 1
+guard = function(hotbar, "bool NativeUnpackReadyForPreview(")
+assert "open->GetNextInList()" in guard and "NativeValue(*backup) != 0" in guard
+assert "0x00710F4D" in guard and "0x00710F6C" in guard
+assert "VisitPlainPack" in function(hotbar, "bool IsPlainHotbarPack(")
+assert "GetBaseClass(symbol)" in function(hotbar, "bool IsPlainHotbarPack(")
+assert "CallFunc" not in warm + guard and ".IsIn(" not in warm + guard
+assert "const PackedPreviewLoadScope loading;" in function(tracking, "void __fastcall LoadHistory(oCGame* game,")
+assert "const PackedPreviewLoadScope loading;" in function(tracking, "void __fastcall NewGame(oCGame* game,")

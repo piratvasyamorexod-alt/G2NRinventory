@@ -320,7 +320,15 @@ void __fastcall LoadHistory(oCGame*, void*, int, int);
 auto LoadHistoryHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::LoadSavegame), &LoadHistory, Union::HookType::Hook_Detours);
 
+unsigned packedPreviewLoadDepth = 0;
+
+struct PackedPreviewLoadScope {
+    PackedPreviewLoadScope() { ++packedPreviewLoadDepth; }
+    ~PackedPreviewLoadScope() { --packedPreviewLoadDepth; }
+};
+
 void __fastcall LoadHistory(oCGame* game, void* edx, int slot, int globals) {
+    const PackedPreviewLoadScope loading;
     ResetNativeStockRefresh();
     const bool previous = std::exchange(trackingPaused, true);
     if (game == ogame) { ResetInventoryUiForWorld(); RestoreHelmetVisual(); }
@@ -336,6 +344,7 @@ auto NewGameHook = Union::CreateHook(
     SIGNATURE_OF(&oCGame::LoadGame), &NewGame, Union::HookType::Hook_Detours);
 
 void __fastcall NewGame(oCGame* game, void* edx, int slot, const zSTRING& world) {
+    const PackedPreviewLoadScope loading;
     if (game == ogame) { ResetInventoryUiForWorld(); RestoreHelmetVisual(); }
     ResetNativeStockRefresh();
     history = {};

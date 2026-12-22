@@ -41,6 +41,89 @@ int PackedHotbarAmount(oCNpcInventory& inv, int instance) {
     return inv.GetPackedItemInfo(symbol->name, 0, amount, metadata) ? (std::max)(0, amount) : 0;
 }
 
+bool NativeUnpackReadyForPreview(oCNpcInventory& inv) {
+    if (!parser || !parser->compiled || GetGameVersion() != Engine_G2A || inv.IsOpen()
+        || inv.contents != &inv.inventory || inv.GetOwner() != player) return false;
+    constexpr unsigned char unpackAlias[] = {0xE9, 0xEB, 0x09, 0, 0}; // UnpackAllItems -> UnpackItemsInCategory
+    if (std::memcmp(reinterpret_cast<const void*>(0x00710030), unpackAlias, sizeof unpackAlias) != 0) return false;
+    const auto* open = reinterpret_cast<const zCList<oCItemContainer>*>(0x00AB0FD4);
+    if (open->GetNextInList()) return false;
+    const auto* insert = reinterpret_cast<const unsigned char*>(0x0070C8A8);
+    const bool nativePickup = parser->GetSymbol("OCNPCINVENTORY__INSERT_HOOK")
+        || parser->GetSymbol("INSIDEUNPACKITEMS") || parser->GetSymbol("CATINV_ACTIVECATEGORY")
+        || parser->GetSymbol("OCGAME__UPDATEPLAYERSTATUS_REPLACECHECKINGGLOBALCUTSCENE");
+    if (!nativePickup) {
+        constexpr unsigned char stockInsert[] = {0xFF, 0x92, 0xA8, 0, 0, 0};
+        return std::memcmp(insert, stockInsert, sizeof stockInsert) == 0;
+    }
+
+    // On Archolos, CATINV_NPCINVINSERT only touches the auxiliary list
+    // when the actual native open-container list contains this inventory.
+    // CATINV_CLOSE resets the list without necessarily zeroing its category.
+    const auto category = CatalogNativeCategoryApi();
+    auto* backup = NativeInt("_CATINV_BACKUPLIST", true);
+    auto* inside = NativeInt("INSIDEUNPACKITEMS", true);
+    auto* truth = NativeInt("TRUE", true);
+    auto* falsity = NativeInt("FALSE", true);
+    if (!category || !backup || backup->ele != 1 || NativeValue(*backup) != 0
+        || !inside || inside->ele != 1 || NativeValue(*inside) != 0
+        || !truth || truth->ele != 1 || NativeValue(*truth) != 1
+        || !falsity || falsity->ele != 1 || NativeValue(*falsity) != 0
+        || !NativeItemReplacement() || !NativeFunction("INIT_ONITEMTAKEN", 0)) return false;
+
+    const auto* startSite = reinterpret_cast<const unsigned char*>(0x00710A20);
+    const auto* endA = reinterpret_cast<const unsigned char*>(0x00710F4D);
+    const auto* endB = reinterpret_cast<const unsigned char*>(0x00710F6C);
+    if (*insert != 0xE9 || *startSite != 0xE9 || *endA != 0xE9 || endA[6] != 0xC3
+        || *endB != 0xE9 || endB[6] != 0xC3) return false;
+
+    const int flag = parser->GetIndex(zSTRING("INSIDEUNPACKITEMS"));
+    const auto matches = [&](const char* name, const char* value) {
+        auto* hook = NativeFunction(name, 0);
+        if (!hook) return false;
+        int offset = -1;
+        hook->GetStackPos(offset, 0);
+        const auto size = parser->stack.GetDynSize();
+        return offset >= 0 && offset < size
+            && InventoryNative::RecognizesUnpackFlag(parser->stack.stack + offset,
+                static_cast<std::size_t>(size - offset), parser->GetIndex(zSTRING(value)), flag);
+    };
+    return matches("OCNPCINVENTORY__UNPACKITEMSINCATEGORY_START_HOOK", "TRUE")
+        && matches("OCNPCINVENTORY__UNPACKITEMSINCATEGORY_END_HOOK", "FALSE");
+}
+
+bool IsPlainHotbarPack(oCNpcInventory& inv, std::string_view pack) {
+    if (!parser) return false;
+    const int itemClass = parser->GetIndex(zSTRING("C_ITEM"));
+    if (itemClass < 0) return false;
+    auto* cls = parser->GetSymbol(itemClass);
+    if (!cls || cls->type != zPAR_TYPE_CLASS) return false;
+    std::map<int, int> totals;
+    for (auto* node = inv.inventory.GetNextInList(); node; node = node->GetNextInList()) {
+        auto* item = node->GetData();
+        if (!item || item->amount <= 0) continue;
+        auto& count = totals[item->GetInstance()];
+        count += (std::min)(item->amount, INT_MAX - count);
+    }
+    return InventoryNative::VisitPlainPack(pack, [&](std::string_view name, int amount) {
+        const int id = parser->GetIndex(zSTRING(std::string(name).c_str()));
+        if (id < 0) return false;
+        auto* symbol = parser->GetSymbol(id);
+        if (!symbol || symbol->type != zPAR_TYPE_INSTANCE || symbol->ele != 0 || !symbol->HasFlag(zPAR_FLAG_CONST)
+            || symbol->HasFlag(zPAR_FLAG_CLASSVAR) || parser->GetBaseClass(symbol) != itemClass) return false;
+        auto& total = totals[id];
+        if (amount > INT_MAX - total) return false;
+        total += amount;
+        return true;
+    });
+}
+
+void UnpackHotbarStock(oCNpcInventory& inv) {
+    const bool previous = std::exchange(trackingPaused, true);
+    inv.UnpackAllItems();
+    trackingPaused = previous;
+}
+
 bool HotbarInWorld() {
     if (!ogame || !player || !player->GetHomeWorld() || !screen || !screen->GetFont()
         || screen->psizex < 480 || screen->psizey < 360 || ogame->inLoadSaveGame
@@ -120,9 +203,7 @@ void UseHotbar(int slot) {
     if (!stock.item && InventoryNative::AvailablePackedStock(PackedHotbarAmount(inv, instance), stock.remainingReservation)) {
         // Only a deliberate hotkey may unpack. Use the same guarded bulk route
         // as native inventory opening, so Archolos does not see a pickup.
-        const bool previous = std::exchange(trackingPaused, true);
-        inv.UnpackAllItems();
-        trackingPaused = previous;
+        UnpackHotbarStock(inv);
         if (npc != player || !HotbarInWorld() || NativeInventoryLocked(npc)) return;
         stock = StockFor(inv, instance);
     }
