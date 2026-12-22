@@ -70,7 +70,7 @@ std::optional<NativeRecipe> NativeRecipeTooltip(oCItem& item) {
         || !NativeFunction("OCITEMCONTAINER__DRAWITEMINFO_HOOK", 0)) return std::nullopt;
     const auto isField = [&](int id) {
         if (id < 0) return false;
-        const auto* symbol = parser->GetSymbol(id);
+        auto* symbol = parser->GetSymbol(id);
         return symbol && symbol->parent == type && symbol->HasFlag(zPAR_FLAG_CLASSVAR);
     };
     const InventoryNative::RecipeFields fields{
