@@ -7,10 +7,22 @@
 #include <utility>
 
 #include "inventory_layout.hpp"
+#include "inventory_mouse_handoff.hpp"
 
 #pragma comment(lib, "comctl32.lib")
 
 namespace InventoryMouse {
+
+inline bool UnacquireDirectInput(void*** address) {
+    auto* device = address ? *address : nullptr;
+    if (!device) return false;
+    auto** slots = *reinterpret_cast<void***>(device);
+    if (!slots || !slots[8]) return false;
+    // IDirectInputDevice::Unacquire (slot 8); unlike the engine's helper,
+    // propagate its HRESULT so we know whether the physical release worked.
+    using Unacquire = HRESULT (STDMETHODCALLTYPE*)(void*);
+    return SUCCEEDED(reinterpret_cast<Unacquire>(slots[8])(device));
+}
 
 inline HWND WindowRoot(HWND window) {
     return window ? GetAncestor(window, GA_ROOT) : nullptr;
@@ -234,6 +246,8 @@ public:
     ~InventoryPointer() { Leave(); }
 
     void Enter(HWND window, const RECT& client, bool center) {
+        POINT initial{};
+        const bool centerOutside = center && GetCursorPos(&initial) && !PtInRect(&client, initial);
         RECT previous{};
         if (GetClipCursor(&previous) && !SameRect(client, previous) && ClipCursor(&client)) {
             originalClip = previous;
@@ -248,7 +262,7 @@ public:
             ++showCalls;
         } while (ShowCursor(TRUE) < 0);
         if (cursor) SetCursor(cursor);
-        if (center) SetCursorPos(client.left + (client.right - client.left) / 2,
+        if (centerOutside) SetCursorPos(client.left + (client.right - client.left) / 2,
                                 client.top + (client.bottom - client.top) / 2);
     }
 

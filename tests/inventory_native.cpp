@@ -1,9 +1,25 @@
 #include "../src/inventory_native_rules.hpp"
+#include "../src/inventory_mouse_handoff.hpp"
 
 #include <cassert>
 #include <vector>
 
 using namespace InventoryNative;
+
+constexpr bool CoverMouseHandoff() {
+    int first = 0, replacement = 0;
+    InventoryMouse::DeviceHandoff<int> lease;
+    lease.Begin(&first, false);
+    if (!lease.IsCurrent(&first) || lease.End(&first) || lease.IsCurrent(&first)) return false;
+    lease.Begin(&first, false);
+    if (lease.TakeReturned(&first, false) || lease.TakeReturned(&replacement, true)) return false;
+    if (!lease.TakeReturned(&first, true) || !lease.End(&first) || lease.End(&first)) return false;
+    lease.Begin(&first, true);
+    if (lease.End(&replacement)) return false;
+    lease.Begin(&replacement, true);
+    return lease.End(&replacement);
+}
+static_assert(CoverMouseHandoff());
 
 int main() {
     // No script capability in Gothic II NotR or Odyssee: canonical list is all.

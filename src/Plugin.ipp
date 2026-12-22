@@ -1315,12 +1315,23 @@ void ApplyMouseAcquisition() {
     reinterpret_cast<int(__cdecl*)()>(0x004D3D30)();
 }
 
+void ReleaseInventoryDirectInput(zCInput& input, bool disableEngineMouse) {
+    if (disableEngineMouse) input.SetDeviceEnabled(zINPUT_MOUSE, FALSE);
+    if (GetGameVersion() != Engine_G2A) return;
+    // Gothic II Addon report-version DirectInput mouse, also used by the
+    // native SetAcquireMouse helper and the charstats/choice cursor owners.
+    if (!InventoryMouse::UnacquireDirectInput(reinterpret_cast<void***>(0x008D1D70))) {
+        ApplyMouseAcquisition();
+    }
+}
+
 class InventorySession {
     InventoryMouse::MouseEvents events;
     InventoryMouse::InventoryPointer cursor;
     HWND window = InventoryMouse::WindowRoot(hWndApp);
     RECT client{};
-    bool active = false, listening = false, restoreMouse = false, center = true;
+    bool active = false, listening = false, center = true;
+    InventoryMouse::DeviceHandoff<zCInput> mouseHandoff;
     bool leftHeld = false, rightHeld = false;
     struct Press {
         oCItem* item;
@@ -1333,7 +1344,7 @@ class InventorySession {
     bool ReleaseMouse(bool reacquire = true) {
         if (!std::exchange(active, false)) return false;
         cursor.Leave();
-        if (!std::exchange(restoreMouse, false) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
+        if (!mouseHandoff.End(zinput) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
         zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
         if (reacquire) ApplyMouseAcquisition();
         return true;
@@ -1366,20 +1377,25 @@ class InventorySession {
             trade.DragQuantity(std::nullopt, false);
             pressedItem.reset();
         }
+        if (active && !mouseHandoff.IsCurrent(zinput)) ReleaseMouse(false);
         if (!zinput || !focused || !InventoryMouse::ClientBounds(window, client)) {
             return false;
         }
         if (!active) {
             listening = events.Restart(window);
-            restoreMouse = zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0;
-            if (restoreMouse) {
-                zinput->SetDeviceEnabled(zINPUT_MOUSE, FALSE);
-                ApplyMouseAcquisition();
-            }
+            const bool enabled = zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0;
+            mouseHandoff.Begin(zinput, enabled);
+            // The engine/wrapper may still own the physical device even
+            // when zINPUT_MOUSE is already logically disabled.
+            ReleaseInventoryDirectInput(*zinput, enabled);
             cursor.Enter(window, client, std::exchange(center, false));
             leftHeld = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             rightHeld = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
             active = true;
+        } else if (mouseHandoff.TakeReturned(zinput, zinput->GetDeviceEnabled(zINPUT_MOUSE) != 0)) {
+            // PollHook runs before this. Handle a native/menu hand-off
+            // back to the game while this inventory remains on top.
+            ReleaseInventoryDirectInput(*zinput, true);
         }
         return true;
     }

@@ -62,3 +62,13 @@ assert "currentHandler || frame[1] == stockHandler" in category
 assert "SetContents(" not in category and "zoptions" not in category
 assert "CallFunc(" not in native and "SetValue(" not in native
 assert "ExistingRecipeProduct(recipe->product)" in hero
+
+mouse = (root / "src/mouse_win32.hpp").read_text(encoding="utf-8")
+capture = hero.split("    bool PrepareMouse() {", 1)[1].split("\npublic:", 1)[0]
+assert "ReleaseInventoryDirectInput(*zinput, enabled);" in capture
+assert "if (enabled)" not in capture
+assert "mouseHandoff.TakeReturned" in capture
+assert capture.index("ReleaseInventoryDirectInput(*zinput, enabled);") < capture.index("cursor.Enter(")
+assert "mouseHandoff.End(zinput)" in hero
+assert "slots[8]" in mouse and "SUCCEEDED(" in mouse
+assert "center && GetCursorPos(&initial) && !PtInRect(&client, initial)" in mouse
