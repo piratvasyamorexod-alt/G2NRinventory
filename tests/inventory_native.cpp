@@ -41,7 +41,47 @@ constexpr bool CoverPairRouting() {
 }
 static_assert(CoverPairRouting());
 
+static_assert(FindNativeHeadProp("ITAR_ROD")->item == "ITAR_ROD");
+static_assert(!FindNativeHeadProp("ITAR_SCROLL")->weapon);
+static_assert(!FindNativeHeadProp("ITAR_SAW")->weapon);
+static_assert(!FindNativeHeadProp("ITAR_KNIFE")->weapon);
+static_assert(std::string_view(FindNativeHeadProp("ITAR_ART_NORMAL")->mesh) == "NOTHING.3DS");
+static_assert(FindNativeHeadProp("ITAR_WS_H_HELMET")->weapon);
+static_assert(!FindNativeHeadProp("ITAR_ART_SWORD"));
+static_assert(!FindNativeHeadProp("ITAR_GUARD_HELMET"));
+static_assert(AvailablePackedStock(8, 3) == 5);
+static_assert(AvailablePackedStock(3, 3) == 0);
+static_assert(AvailablePackedStock(1, 3) == 0);
+
+void CoverNativeLockPredicate() {
+    // Exact 2.0.1 predicate shape, deliberately shifted VM addresses and IDs.
+    const std::uint32_t start = 3;
+    std::vector<unsigned char> code(start, 0);
+    const auto push = [&](unsigned char op, std::uint32_t word) {
+        code.push_back(op);
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            code.push_back(static_cast<unsigned char>(word >> shift));
+    };
+    for (const int flag : {30, 40}) {
+        push(65, 10); // true
+        push(65, flag);
+        code.push_back(16); // EQ
+        push(76, static_cast<std::uint32_t>(code.size() + 11));
+        push(65, 20); // false
+        code.push_back(60); // RETURN
+    }
+    push(65, 10);
+    code.push_back(60);
+    assert(RecognizesInventoryLock(code.data(), code.size(), start, 10, 20, 30, 40));
+    assert(!RecognizesInventoryLock(code.data(), code.size() - 1, start, 10, 20, 30, 40));
+    assert(!RecognizesInventoryLock(code.data(), code.size(), start, 10, 20, 30, 50));
+    assert(!RecognizesInventoryLock(code.data(), code.size(), start, 10, 20, -1, 40));
+    code[start + 12] ^= 1; // wrong target
+    assert(!RecognizesInventoryLock(code.data(), code.size(), start, 10, 20, 30, 40));
+}
+
 int main() {
+    CoverNativeLockPredicate();
     // No script capability in Gothic II NotR or Odyssee: canonical list is all.
     assert(CanOverlay(true, std::nullopt));
     assert(!CanOverlay(false, std::nullopt));

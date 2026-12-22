@@ -1738,7 +1738,8 @@ void CloseLoot(oCItemContainer* loot) {
 }
 
 void UseSelected(oCNpcInventory& inv) {
-    if (!session || !zinput || !PersonalInventory(&inv) || !session->panel.SelectNative(inv)) return;
+    if (!session || !zinput || NativeInventoryLocked(player) || !PersonalInventory(&inv)
+        || !session->panel.SelectNative(inv)) return;
     auto* input = zinput;
     // The native inventory recognizes its mouse action when the input edge is set.
     constexpr int button = MOUSE_BUTTONLEFT;
@@ -1752,7 +1753,7 @@ void UseSelected(oCNpcInventory& inv) {
 }
 
 void ApplyHelmetCommand(oCItem& selected, Command command) {
-    if (!CanStyleHero(player)) return;
+    if (!CanStyleHero(player) || NativeInventoryLocked(player) || IsNativeHeadProp(&selected)) return;
     auto* npc = player;
     auto* equipped = EquippedHelmet(*npc);
     if (command == Command::HelmetReset) {
@@ -1791,6 +1792,10 @@ void PumpPackageOpening(oCNpcInventory& inv) {
     auto* active = session;
     auto* npc = player;
     if (!active || !active->opening || !active->HasFocus() || !npc || &npc->inventory2 != &inv) return;
+    if (NativeInventoryLocked(npc)) {
+        active->opening.reset();
+        return;
+    }
 
     constexpr int packagesPerFrame = 8;
     for (int i = 0; i < packagesPerFrame && active->opening; ++i) {
@@ -2002,7 +2007,7 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
         // The renderer can wrap and batch the native container pass. Draw the
         // editable bar here so its previews stay in the same pass as the grid.
         const bool helpOpen = session->panel.IsHelpOpen();
-        GetHotbar().Draw(inv, true, helpOpen ? std::nullopt : point, session->DraggedItem(inv));
+        GetHotbar().Draw(inv, helpOpen ? std::nullopt : point, session->DraggedItem(inv));
         if (helpOpen) session->panel.DrawHelp(point);
         session->panel.DrawCursor(point);
     } else {
@@ -2017,7 +2022,7 @@ auto DrawHudHook = Union::CreateHook(
 void __fastcall DrawHotbarHud(oCGame* game, void* edx) {
     DrawHudHook(game, edx);
     if (InventoryAvailable() && game == ogame && zrenderer && HotbarInWorld()) {
-        GetHotbar().Draw(player->inventory2, false, std::nullopt, nullptr);
+        GetHotbar().Draw(player->inventory2, std::nullopt, nullptr);
     }
 }
 
@@ -2037,6 +2042,10 @@ int __fastcall HotbarKey(oCGame* game, void* edx, int key) {
         || !InventoryMouse::HasFocus(hWndApp) || !HotbarInWorld()) return HotbarKeyHook(game, edx, key);
     const int slot = key - KEY_F1;
     const bool held = (GetAsyncKeyState(VK_F1 + slot) & 0x8000) != 0;
+    if (NativeInventoryLocked(player)) {
+        functionHeld[slot] = held;
+        return HotbarKeyHook(game, edx, key);
+    }
     if (!std::exchange(functionHeld[slot], held)) UseHotbar(slot);
     return TRUE;
 }

@@ -15,6 +15,15 @@ oCItem* EquippedHelmet(oCNpc& npc) {
     return item && IsHelmet(*item) && (item->flags & ITM_FLAG_ACTIVE) ? item : nullptr;
 }
 
+bool IsNativeHeadProp(oCItem* item) {
+    if (!parser || !item || item->wear != ITM_WEAR_HEAD || item->value != 0) return false;
+    const auto* instance = parser->GetSymbol(item->GetInstance());
+    if (!instance || instance->type != zPAR_TYPE_INSTANCE) return false;
+    const auto* prop = InventoryNative::FindNativeHeadProp(instance->name.ToChar());
+    return prop && item->mainflag == (prop->weapon ? ITM_CAT_NF : ITM_CAT_ARMOR)
+        && _stricmp(item->file.ToChar(), prop->mesh) == 0 && NativeFunction(prop->scene, 0);
+}
+
 enum class ArmorAction { Full, Armor, Skin };
 
 struct ArmorVisualPass {
@@ -80,7 +89,15 @@ void SyncHelmetAppearance() {
         return;
     }
 
-    auto* equipped = EquippedHelmet(*player);
+    auto* helmetSlot = player->GetSlotItem(zSTRING(NPC_NODE_HELMET));
+    if (IsNativeHeadProp(helmetSlot)) {
+        // Archolos puts rods, tools and invisible animation props into ZS_HELMET.
+        // Leave that scene alone and resume the saved look on ordinary equipment.
+        RestoreHelmetVisual();
+        return;
+    }
+    auto* equipped = helmetSlot && IsHelmet(*helmetSlot) && (helmetSlot->flags & ITM_FLAG_ACTIVE)
+        ? helmetSlot : nullptr;
     auto* model = player->GetModel();
     auto* node = model ? model->SearchNode(zSTRING(NPC_NODE_HELMET)) : nullptr;
     const bool nodeMatches = node ? helmetNodeVisual.model == model && helmetNodeVisual.node == node
@@ -241,7 +258,7 @@ std::optional<ArmorLook> ItemArmorLook(oCItem& item) {
 }
 
 void ApplyArmorAction(oCNpc& npc, oCItem& item, ArmorAction action) {
-    if (!CanStyleHero(&npc) || !IsBodyArmor(item)) return;
+    if (!CanStyleHero(&npc) || NativeInventoryLocked(&npc) || !IsBodyArmor(item)) return;
     auto look = history.GetArmorLook();
     if (action == ArmorAction::Skin) {
         look = ItemArmorLook(item);

@@ -7,6 +7,7 @@
 #include <limits>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace InventoryNative {
 
@@ -43,6 +44,60 @@ struct RebuiltStock {
     bool inserted = false;
     constexpr bool IsAcquisition(int after) const { return inserted && after > before; }
 };
+
+// Stock Archolos uses the equipment slots for borrowed cutscene props.
+struct HeadProp {
+    std::string_view item;
+    const char* scene;
+    const char* mesh;
+    bool weapon = false;
+};
+
+inline constexpr std::array<HeadProp, 6> NativeHeadProps{{
+    {"ITAR_ROD", "DIA_KURT_Q108_FISHINGTIME_INFO", "KM_fishing_rod_01.3ds"},
+    {"ITAR_SCROLL", "DIA_GUMBERT_SQ127_FINISH_YES", "ItWr_Scroll_01.3DS"},
+    {"ITAR_SAW", "SQ419_WOODCUTTINGCUTSCENE_START", "ITMI_SAW.3ds"},
+    {"ITAR_KNIFE", "SQ419_TANNINGCUTSCENE_START", "KM_ItMw_Knife_01.3ds"},
+    {"ITAR_ART_NORMAL", "GHOSTPREPARETOSHOOT", "NOTHING.3DS"},
+    {"ITAR_WS_H_HELMET", "Q603_NOVIZE_FINISH_APPLY", "ITAR_WS_H_HELMET.3DS", true}
+}};
+
+inline constexpr const HeadProp* FindNativeHeadProp(std::string_view name) {
+    for (const auto& prop : NativeHeadProps) {
+        if (prop.item == name) return &prop;
+    }
+    return nullptr;
+}
+
+// Verify the known side-effect-free Archolos predicate, not just its name.
+// No parser/VM calls or runtime writes. Unknown predicates remain native.
+inline bool RecognizesInventoryLock(const unsigned char* code, std::size_t size, std::uint32_t start,
+                                    int truth, int falsity, int fistFight, int lockInventory) {
+    constexpr unsigned Return = 60, PushVar = 65, Equal = 16, BranchZero = 76;
+    constexpr std::uint32_t testSize = 22;
+    if (!code || truth < 0 || falsity < 0 || fistFight < 0 || lockInventory < 0
+        || start > size || size - start < 2 * testSize + 6
+        || start > (std::numeric_limits<std::uint32_t>::max)() - 2 * testSize) return false;
+    std::size_t at = start;
+    const auto byte = [&](unsigned op) { return code[at++] == op; };
+    const auto operand = [&](unsigned op, std::uint32_t expected) {
+        if (!byte(op)) return false;
+        std::uint32_t value;
+        std::memcpy(&value, code + at, sizeof value); // little endian ZenGin VM
+        at += sizeof value;
+        return value == expected;
+    };
+    const auto test = [&](int flag, std::uint32_t next) {
+        return operand(PushVar, truth) && operand(PushVar, flag) && byte(Equal)
+            && operand(BranchZero, next) && operand(PushVar, falsity) && byte(Return);
+    };
+    return test(fistFight, start + testSize) && test(lockInventory, start + 2 * testSize)
+        && operand(PushVar, truth) && byte(Return);
+}
+
+inline constexpr int AvailablePackedStock(int count, int remainingReservation) {
+    return count > remainingReservation && remainingReservation >= 0 ? count - remainingReservation : 0;
+}
 
 struct RecipeFields {
     int product, talent, document;

@@ -13,7 +13,7 @@ HotbarAction ActionFor(oCItem& item) {
     return HotbarAction::None;
 }
 
-struct HotbarStock { oCItem* item = nullptr; int amount = 0; };
+struct HotbarStock { oCItem* item = nullptr; int amount = 0; int remainingReservation = 0; };
 
 HotbarStock StockFor(oCNpcInventory& inv, int instance, const oCItem* only = nullptr) {
     HotbarStock result;
@@ -28,14 +28,17 @@ HotbarStock StockFor(oCNpcInventory& inv, int instance, const oCItem* only = nul
         if (!result.item || (item->flags & ITM_FLAG_ACTIVE)) result.item = item;
         result.amount += (std::min)(available, INT_MAX - result.amount);
     }
+    result.remainingReservation = reserved;
     return result;
 }
 
-void MaterializeHotbarItem(oCNpcInventory& inv, int instance) {
-    if (instance < 0 || inv.packString.IsEmpty()) return;
-    const bool previous = std::exchange(trackingPaused, true);
-    inv.IsIn(instance, 1);
-    trackingPaused = previous;
+int PackedHotbarAmount(oCNpcInventory& inv, int instance) {
+    if (!parser || instance < 0 || inv.packString.IsEmpty()) return 0;
+    const auto* symbol = parser->GetSymbol(instance);
+    if (!symbol || symbol->type != zPAR_TYPE_INSTANCE) return 0;
+    int amount = 0, metadata = 0;
+    // Mode 0 only queries serialized stock. IsIn would create and insert a VOB.
+    return inv.GetPackedItemInfo(symbol->name, 0, amount, metadata) ? (std::max)(0, amount) : 0;
 }
 
 bool HotbarInWorld() {
@@ -67,7 +70,7 @@ bool IsOpenablePackage(oCItem& item) {
 }
 
 bool ConsumeInstantly(oCNpc& npc, oCItem& item) {
-    if (!parser || npc.IsDead() || npc.GetInteractMob() || npc.interactItem
+    if (!parser || npc.IsDead() || NativeInventoryLocked(&npc) || npc.GetInteractMob() || npc.interactItem
         || !npc.GetHomeWorld() || item.amount <= 0 || (item.flags & ITM_FLAG_ACTIVE)) return false;
 
     const int body = npc.GetBodyState();
@@ -108,12 +111,18 @@ bool ConsumeInstantly(oCNpc& npc, oCItem& item) {
 }
 
 void UseHotbar(int slot) {
-    if (!player->GetAnictrl() || player->GetInteractMob() || player->interactItem) return;
-    auto& inv = player->inventory2;
+    auto* npc = player;
+    if (!npc || NativeInventoryLocked(npc) || !npc->GetAnictrl() || npc->GetInteractMob() || npc->interactItem) return;
+    auto& inv = npc->inventory2;
     const int instance = history.Hotbar()[slot];
     auto stock = StockFor(inv, instance);
-    if (!stock.item) {
-        MaterializeHotbarItem(inv, instance);
+    if (!stock.item && InventoryNative::AvailablePackedStock(PackedHotbarAmount(inv, instance), stock.remainingReservation)) {
+        // Only a deliberate hotkey may unpack. Use the same guarded bulk route
+        // as native inventory opening, so Archolos does not see a pickup.
+        const bool previous = std::exchange(trackingPaused, true);
+        inv.UnpackAllItems();
+        trackingPaused = previous;
+        if (npc != player || !HotbarInWorld() || NativeInventoryLocked(npc)) return;
         stock = StockFor(inv, instance);
     }
     if (!stock.item) return;
@@ -147,8 +156,10 @@ class HotbarPanel {
     zCView preview{0, 0, 8, 8};
     zCWorld* world = nullptr;
     oCNpcInventory* previousInventory = nullptr;
+    zCParser* previousParser = nullptr;
     std::string previousPack;
     std::array<int, HotbarSlots> previousBindings{};
+    std::array<int, HotbarSlots> packedStock{};
 
     void Fill(Box box, unsigned long color) {
         Place(solid, box);
@@ -185,18 +196,24 @@ public:
 
     ~HotbarPanel() { if (world) world->Release(); }
 
-    void Draw(oCNpcInventory& inv, bool editing, std::optional<POINT> point, oCItem* dragged) {
+    void Draw(oCNpcInventory& inv, std::optional<POINT> point, oCItem* dragged) {
         if (!panel.backTex || !solid.backTex) return;
         const auto& bindings = history.Hotbar();
         const std::string_view pack(inv.packString.ToChar());
-        if (!editing && (previousInventory != &inv || previousPack != pack || previousBindings != bindings)) {
-            for (int instance : bindings) MaterializeHotbarItem(inv, instance);
+        if (previousInventory != &inv || previousParser != parser || previousPack != pack || previousBindings != bindings) {
+            for (int i = 0; i < HotbarSlots; ++i) packedStock[i] = PackedHotbarAmount(inv, bindings[i]);
             previousInventory = &inv;
+            previousParser = parser;
             previousPack = inv.packString.ToChar();
             previousBindings = bindings;
         }
         std::array<HotbarStock, HotbarSlots> stock{};
-        for (int i = 0; i < HotbarSlots; ++i) stock[i] = StockFor(inv, bindings[i]);
+        std::array<int, HotbarSlots> packed{};
+        for (int i = 0; i < HotbarSlots; ++i) {
+            stock[i] = StockFor(inv, bindings[i]);
+            packed[i] = InventoryNative::AvailablePackedStock(packedStock[i], stock[i].remainingReservation);
+            stock[i].amount += (std::min)(packed[i], INT_MAX - stock[i].amount);
+        }
         const auto layout = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey);
         const auto hover = point ? layout.Hit(point->x, point->y) : -1;
         Place(panel, layout.bounds);
@@ -220,9 +237,11 @@ public:
             if (stock[i].item) {
                 Render(*stock[i].item, inv, {cell.x + 6, cell.y + 8, cell.width - 12, cell.height - 12});
             }
-            const bool missing = bindings[i] >= 0 && !stock[i].item;
+            const bool packedOnly = !stock[i].item && packed[i] > 0;
+            const bool missing = bindings[i] >= 0 && !stock[i].item && !packedOnly;
             Text(cell, "F" + std::to_string(i + 1), i == hover ? Bright : missing ? Missing : Bronze);
-            if (stock[i].amount > 1 || missing) Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
+            if (stock[i].amount > 1 || packedOnly || missing)
+                Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
         }
         text.DrawItems();
         if (dragged && point) {

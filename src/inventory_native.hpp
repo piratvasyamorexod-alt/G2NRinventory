@@ -19,6 +19,26 @@ int NativeValue(zCPar_Symbol& symbol, int index = 0) {
     return value;
 }
 
+bool NativeInventoryLocked(const oCNpc* npc) {
+    if (!npc || npc != player || !parser) return false;
+    auto* fistFight = NativeInt("PLAYERFISTFIGHT", false);
+    auto* locked = NativeInt("PLAYERLOCKINVENTORY", false);
+    if (!fistFight || fistFight->ele != 1 || !locked || locked->ele != 1
+        || (NativeValue(*fistFight) != 1 && NativeValue(*locked) != 1)) return false;
+    auto* predicate = NativeFunction("C_CANOPENINVENTORY", 0);
+    auto* truth = NativeInt("TRUE", true);
+    auto* falsity = NativeInt("FALSE", true);
+    if (!predicate || !truth || truth->ele != 1 || NativeValue(*truth) != 1
+        || !falsity || falsity->ele != 1 || NativeValue(*falsity) != 0) return false;
+    int start = -1;
+    predicate->GetStackPos(start, 0);
+    const auto size = parser->stack.GetDynSize();
+    return start >= 0 && start < size && InventoryNative::RecognizesInventoryLock(parser->stack.stack,
+        static_cast<std::size_t>(size), static_cast<std::uint32_t>(start),
+        parser->GetIndex(zSTRING("TRUE")), parser->GetIndex(zSTRING("FALSE")),
+        parser->GetIndex(zSTRING("PLAYERFISTFIGHT")), parser->GetIndex(zSTRING("PLAYERLOCKINVENTORY")));
+}
+
 std::optional<int> NativeInventoryCategory() {
     auto* category = NativeInt("CATINV_ACTIVECATEGORY", false);
     if (!category || category->ele != 1 || !NativeFunction("CATINV_UPDATE", 1) || !NativeFunction("CATINV_RESET", 1))

@@ -83,3 +83,20 @@ assert "panel.IsEditingQuantity()" in hero
 assert "bool IsEditingQuantity() const { return deal && !deal->started && deal->typing; }" in trade
 assert "nativeCategoryLease && !categoryReleasePending" in hero
 assert "if (InventoryInput::OwnsNativeCategoryShortcut(ownsNativeLease, shift, true)) return TRUE;" in hero
+
+# Rendering may query packed stock, but must never trigger Add/Insert hooks.
+hotbar_draw = hotbar.split("    void Draw(oCNpcInventory& inv,", 1)[1]
+for forbidden in (".IsIn(", "UnpackAllItems", "Materialize", "CreateFromPackString"):
+    assert forbidden not in hotbar_draw, f"Hotbar rendering mutated stock through {forbidden}"
+assert "inv.GetPackedItemInfo(symbol->name, 0, amount, metadata)" in function(hotbar, "int PackedHotbarAmount(")
+assert hotbar.count("inv.UnpackAllItems();") == 1
+assert "inv.UnpackAllItems();" in function(hotbar, "void UseHotbar(")
+assert "NativeInventoryLocked(&npc)" in function(hotbar, "bool ConsumeInstantly(")
+assert "NativeInventoryLocked(npc)" in function(hotbar, "void UseHotbar(")
+assert "NativeInventoryLocked(player)" in function(hero, "void UseSelected(")
+assert "NativeInventoryLocked(player)" in function(hero, "int __fastcall HotbarKey(oCGame* game,")
+assert "CallFunc" not in function(native, "bool NativeInventoryLocked(")
+armor = (root / "src/inventory_armor.hpp").read_text(encoding="utf-8")
+helmet = function(armor, "void SyncHelmetAppearance(")
+assert helmet.index("IsNativeHeadProp(helmetSlot)") < helmet.index("->SetNodeVisual(")
+assert "RestoreHelmetVisual();" in helmet
