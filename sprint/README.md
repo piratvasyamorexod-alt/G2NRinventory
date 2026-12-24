@@ -1,3 +1,5 @@
-# G2NRSprint 0.3.2
+# G2NRSprint 0.3.3
 
-Fix surface swim-to-dive transition: the land and spell overlay no longer contains any swim animation. The native player S_SWIMF clip is accelerated using the model-local time scale only during the engine animation update while Y sprint is enabled and normal forward surface swimming is active. Native transition IDs, diving and idle remain intact. Entry/exit/dive blends are explicitly excluded. Prior time scale is restored immediately; no shared prototype or global timing changes.
+Adds separate optional standard and acrobatic landing transition overlays. Native jump, fall damage, ledge grabbing, standing landing and water transitions remain untouched. Detect the verified native animation graph and frame layout; unknown jump overrides retain their native behavior. Original running and spell sprint animations and scoped surface swim acceleration are unchanged. Landing overlays are only installed with the active Y sprint, and removed after a landing finishes. No raw active-channel reads.
+
+Windows build creates the code VDF; the final package also contains the original approved sprint assets and generated landing overlays.
