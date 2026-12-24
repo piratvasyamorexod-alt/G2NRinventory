@@ -305,30 +305,58 @@ class HotbarPanel {
         DrawItemPreview(item, inv.rndWorld ? inv.rndWorld : world, preview);
     }
 
-    void DrawNativeSlots(oCNpcInventory& inv, const InventoryLayout::HotbarLayout& layout) {
+    void DrawCompact(oCNpcInventory& inv, const std::array<HotbarStock, HotbarSlots>& stock,
+                     const std::array<int, HotbarSlots>& packed, const std::array<int, HotbarSlots>& bindings) {
         if (!player) return;
-        const auto slots = ReadNativeHotbar(*player);
-        Place(text, layout.bounds);
+        const auto native = ReadNativeHotbar(*player);
+        std::array<int, HotbarSlots> nativeIndices{}, functionIndices{};
+        int nativeCount = 0, functionCount = 0;
+        for (int i = 0; i < HotbarSlots; ++i) {
+            if (native[i].item && native[i].item->amount > 0) nativeIndices[nativeCount++] = i;
+            // Keep the key of a bound-but-depleted stack visible; only hide
+            // genuinely unassigned F-slots in the gameplay HUD.
+            if (bindings[i] >= 0) functionIndices[functionCount++] = i;
+        }
+        const auto layout = InventoryLayout::PlaceCompactHotbar(screen->psizex, screen->psizey, nativeCount, functionCount);
+        if (!layout.cellSize) return;
+        Place(text, {0, 0, screen->psizex, screen->psizey});
+        text.SetFont(screen->GetFont());
         text.ClrPrintwin();
         const auto alpha = zrenderer->GetAlphaBlendSource();
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
-        for (int i = 0; i < HotbarSlots; ++i) {
-            const auto cell = layout.Cell(i);
-            Fill(cell, slots[i].selected ? Equipped : Rule);
+        const auto background = [this](Box cell, bool selected) {
+            Fill(cell, selected ? Equipped : 0xC9655740);
             Fill({cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2},
-                 slots[i].selected ? 0xFF292D1E : 0xFF1D2018);
+                 selected ? 0xE3292D1E : 0xBF1D2018);
+        };
+        for (int j = 0; j < nativeCount; ++j) background(layout.native[j], native[nativeIndices[j]].selected);
+        for (int j = 0; j < functionCount; ++j) {
+            const auto* item = stock[functionIndices[j]].item;
+            background(layout.function[j], item && (item->flags & ITM_FLAG_ACTIVE));
         }
         zrenderer->SetAlphaBlendSource(alpha);
-        for (int i = 0; i < HotbarSlots; ++i) {
-            const auto cell = layout.Cell(i);
-            auto* item = slots[i].item;
-            if (item && item->amount > 0) {
-                Render(*item, inv, {cell.x + 6, cell.y + 8, cell.width - 12, cell.height - 12});
-                if (item->amount > 1) Text(cell, std::to_string(item->amount), Bright, true);
-            }
-            Text(cell, std::to_string(InventoryLayout::NativeDigit(i)), slots[i].selected ? Bright : Bronze);
+        oCItem::SetLightingSwell(FALSE);
+        const auto previewBox = [](Box cell) { return Box{cell.x + 3, cell.y + 3, cell.width - 6, cell.height - 6}; };
+        for (int j = 0; j < nativeCount; ++j) {
+            const int i = nativeIndices[j];
+            const auto cell = layout.native[j];
+            const auto& slot = native[i];
+            Render(*slot.item, inv, previewBox(cell));
+            Text(cell, std::to_string(InventoryLayout::NativeDigit(i)), slot.selected ? Bright : Bronze);
+            if (slot.item->amount > 1) Text(cell, std::to_string(slot.item->amount), Bright, true);
+        }
+        for (int j = 0; j < functionCount; ++j) {
+            const int i = functionIndices[j];
+            const auto cell = layout.function[j];
+            const bool packedOnly = !stock[i].item && packed[i] > 0;
+            const bool missing = !stock[i].item && !packedOnly;
+            if (stock[i].item) Render(*stock[i].item, inv, previewBox(cell));
+            Text(cell, "F" + std::to_string(i + 1), missing ? Missing : Bronze);
+            if (stock[i].amount > 1 || packedOnly || missing)
+                Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
         }
         text.DrawItems();
+        oCItem::SetLightingSwell(TRUE);
     }
 
 public:
@@ -339,7 +367,7 @@ public:
 
     ~HotbarPanel() { if (world) world->Release(); }
 
-    void Draw(oCNpcInventory& inv, std::optional<POINT> point, oCItem* dragged) {
+    void Draw(oCNpcInventory& inv, std::optional<POINT> point, oCItem* dragged, bool editing = true) {
         if (!panel.backTex || !solid.backTex) return;
         const auto& bindings = history.Hotbar();
         const std::string_view pack(inv.packString.ToChar());
@@ -357,9 +385,13 @@ public:
             packed[i] = InventoryNative::AvailablePackedStock(packedStock[i], stock[i].remainingReservation);
             stock[i].amount += (std::min)(packed[i], INT_MAX - stock[i].amount);
         }
+        if (!editing) {
+            DrawCompact(inv, stock, packed, bindings);
+            return;
+        }
         const auto layout = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey);
         const auto hover = point ? layout.Hit(point->x, point->y) : -1;
-        Place(panel, InventoryLayout::HotbarBackground(screen->psizex, screen->psizey));
+        Place(panel, layout.bounds);
         Place(text, layout.bounds);
         text.SetFont(screen->GetFont());
         text.ClrPrintwin();
@@ -387,7 +419,6 @@ public:
                 Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
         }
         text.DrawItems();
-        DrawNativeSlots(inv, InventoryLayout::PlaceNativeHotbar(screen->psizex, screen->psizey));
         if (dragged && point) {
             const int size = layout.cellSize;
             const int x = std::clamp(static_cast<int>(point->x) + 15, 1, screen->psizex - size - 1);

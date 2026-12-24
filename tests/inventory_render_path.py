@@ -139,5 +139,13 @@ assert "book->GetSelectedSpell()" in native_slots and "book->GetSpellByKey(Inven
 assert "book->GetSpellItem(spell)" in native_slots and "npc.mag_book" in native_slots
 for forbidden in ("Register(", "DeRegister(", "NextRegisterAt(", "SetFrontSpell(", "HandleEvent(", "SetKey(", "Unpack", "CallFunc("):
     assert forbidden not in native_slots
-assert "DrawNativeSlots(inv, InventoryLayout::PlaceNativeHotbar(" in hotbar_draw
-assert "InventoryLayout::HotbarBackground(" in hotbar_draw
+assert "DrawCompact(inv, stock, packed, bindings)" in hotbar_draw
+assert "if (!editing)" in hotbar_draw
+compact = hotbar.split("    void DrawCompact(", 1)[1].split("\n    }\n\npublic:", 1)[0]
+assert "if (bindings[i] >= 0)" in compact and "native[i].item->amount > 0" in compact
+assert "PlaceCompactHotbar(" in compact and "Place(panel" not in compact
+assert "std::nullopt, nullptr, false" in function(hero, "void __fastcall DrawHotbarHud(oCGame* game,")
+assert "cursor.KeepVisible(window);" in capture
+assert hero.count("session->KeepCursorVisible();") == 2
+assert "visibility.Reveal(show);" in mouse and "visibility.Release(" in mouse
+assert "CURSOR_SUPPRESSED" in mouse

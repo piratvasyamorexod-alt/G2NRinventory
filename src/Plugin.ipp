@@ -1400,6 +1400,7 @@ class InventorySession {
             // back to the game while this inventory remains on top.
             ReleaseInventoryDirectInput(*zinput, true);
         }
+        cursor.KeepVisible(window);
         return true;
     }
 
@@ -1422,6 +1423,10 @@ public:
     }
 
     bool HasFocus() const { return InventoryMouse::HasFocus(window); }
+
+    void KeepCursorVisible() {
+        if (active && HasFocus() && mouseHandoff.IsCurrent(zinput)) cursor.KeepVisible(window);
+    }
 
     std::optional<POINT> Position() const {
         POINT point{};
@@ -2009,11 +2014,15 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
     if (session && ((!session->trade.Pair().other && container == (player ? &player->inventory2 : nullptr)
             && !PersonalInventory(container)) || (pair.other && !pair.CanOverlay()))) CloseSession();
     if (pair.other && pair.Contains(container) && PreparePairSession(pair)) {
-        if (container == pair.hero) session->trade.Draw(session->Position());
+        if (container == pair.hero) {
+            session->KeepCursorVisible();
+            session->trade.Draw(session->Position());
+        }
         return;
     }
     if (session && !session->trade.Pair().other && PersonalInventory(container)) {
         auto& inv = player->inventory2;
+        session->KeepCursorVisible();
         const auto point = session->Position();
         session->panel.Draw(inv, point, session->IsDragging());
         // The renderer can wrap and batch the native container pass. Draw the
@@ -2034,7 +2043,7 @@ auto DrawHudHook = Union::CreateHook(
 void __fastcall DrawHotbarHud(oCGame* game, void* edx) {
     DrawHudHook(game, edx);
     if (InventoryAvailable() && game == ogame && zrenderer && HotbarInWorld()) {
-        GetHotbar().Draw(player->inventory2, std::nullopt, nullptr);
+        GetHotbar().Draw(player->inventory2, std::nullopt, nullptr, false);
     }
 }
 

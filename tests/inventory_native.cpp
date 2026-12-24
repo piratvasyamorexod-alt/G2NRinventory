@@ -22,6 +22,37 @@ constexpr bool CoverMouseHandoff() {
 }
 static_assert(CoverMouseHandoff());
 
+void CoverCursorVisibility() {
+    InventoryMouse::CursorVisibilityLease lease;
+    int count = -1;
+    auto show = [&](bool visible) { return visible ? ++count : --count; };
+    assert(lease.Reveal(show) && count == 0);
+    for (int i = 0; i < 10; ++i) {
+        --count; // a renderer hides the cursor again
+        assert(lease.Reveal(show) && count == 0);
+    }
+    lease.Release(show);
+    assert(count == -1); // no accumulated hides
+    count = 2;
+    assert(lease.Reveal(show) && count == 2);
+    lease.Release(show);
+    assert(count == 2);
+    count = -3;
+    assert(lease.Reveal(show) && count == 0);
+    lease.Release(show);
+    assert(count == -3);
+    count = -1;
+    assert(lease.Reveal(show) && count == 0);
+    --count; // already hidden on exit
+    lease.Release(show);
+    assert(count == -1);
+    count = -30;
+    assert(!lease.Reveal(show) && count == -30); // bound retry + rollback
+    lease.Release(show);
+    assert(count == -30);
+}
+
+
 constexpr bool CoverPairRouting() {
     using namespace InventoryInput;
     return OwnsNativeCategoryShortcut(true, true, true)
@@ -135,6 +166,7 @@ void CoverNativeLockPredicate() {
 }
 
 int main() {
+    CoverCursorVisibility();
     CoverNativeLockPredicate();
     CoverPackedPreviews();
     // No script capability in Gothic II NotR or Odyssee: canonical list is all.

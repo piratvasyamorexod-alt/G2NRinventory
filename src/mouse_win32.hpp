@@ -209,7 +209,8 @@ public:
 class InventoryPointer {
     HWND cursorWindow = nullptr;
     HCURSOR cursor = nullptr;
-    int showCalls = 0;
+    CursorVisibilityLease visibility;
+    ULONGLONG nextRepair = 0;
     std::optional<RECT> originalClip, ownedClip;
 
     static bool SameRect(const RECT& a, const RECT& b) {
@@ -258,12 +259,30 @@ public:
             && SetWindowSubclass(window, KeepInventoryCursor, 0, reinterpret_cast<DWORD_PTR>(this))) {
             cursorWindow = window;
         }
-        do {
-            ++showCalls;
-        } while (ShowCursor(TRUE) < 0);
-        if (cursor) SetCursor(cursor);
+        nextRepair = 0;
+        KeepVisible(window);
         if (centerOutside) SetCursorPos(client.left + (client.right - client.left) / 2,
                                 client.top + (client.bottom - client.top) / 2);
+    }
+
+    // Called only during a focused inventory session, after native input
+    // polling and before drawing. Prefer the actual Windows pointer to the
+    // frame-bound texture; never change cursor count when already visible.
+    void KeepVisible(HWND window) {
+        if (!cursor || !HasFocus(window) || GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId()) return;
+        CURSORINFO info{};
+        info.cbSize = sizeof(info);
+        if (!GetCursorInfo(&info) || (info.flags & CURSOR_SUPPRESSED)) return;
+        if (info.hCursor != cursor) SetCursor(cursor);
+        if (info.flags & CURSOR_SHOWING) return;
+        const auto now = GetTickCount64();
+        if (now < nextRepair) return;
+        const auto show = [](bool visible) { return ShowCursor(visible ? TRUE : FALSE); };
+        visibility.Reveal(show);
+        // If a fullscreen wrapper still suppresses the OS image, retain the
+        // fallback and retry sparingly rather than accumulating reveal calls.
+        if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor) nextRepair = 0;
+        else nextRepair = now + 100;
     }
 
     void Leave() {
@@ -274,10 +293,9 @@ public:
         }
         originalClip.reset();
         ownedClip.reset();
-        while (showCalls > 0) {
-            ShowCursor(FALSE);
-            --showCalls;
-        }
+        visibility.Release([](bool visible) { return ShowCursor(visible ? TRUE : FALSE); });
+        nextRepair = 0;
+        cursor = nullptr;
     }
 };
 

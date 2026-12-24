@@ -96,7 +96,7 @@ struct HotbarLayout {
     }
 };
 
-inline HotbarLayout PlaceNativeHotbar(int width, int height) {
+inline HotbarLayout PlaceHotbar(int width, int height) {
     const int gap = std::clamp(height / 450, 2, 4);
     const int inset = 2 * gap;
     const int maxSize = (width - 2 * inset - (HotbarSlots + 1) * gap) / HotbarSlots;
@@ -107,18 +107,48 @@ inline HotbarLayout PlaceNativeHotbar(int width, int height) {
     return {{(width - barWidth) / 2, height - bottomMargin - barHeight, barWidth, barHeight}, size, gap, inset};
 }
 
-// The editable F-row sits one cell above the native numeric row. Both rows
-// share a single background, matching the horizontal spacing vertically.
-inline HotbarLayout PlaceHotbar(int width, int height) {
-    auto upper = PlaceNativeHotbar(width, height);
-    upper.bounds.y -= upper.cellSize + upper.gap;
-    return upper;
-}
+// Gameplay displays only occupied/bound slots in two small groups. Reserve
+// the full editable F-row exclusively for inventory; it never reflows when
+// the player drags or assigns an item.
+struct CompactHotbarLayout {
+    std::array<Box, HotbarSlots> native{}, function{};
+    int cellSize = 0, gap = 0;
+    bool stacked = false;
+};
 
-inline Box HotbarBackground(int width, int height) {
-    const auto upper = PlaceHotbar(width, height);
-    const auto lower = PlaceNativeHotbar(width, height);
-    return {upper.bounds.x, upper.bounds.y, upper.bounds.width, lower.bounds.Bottom() - upper.bounds.y};
+inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeCount, int functionCount) {
+    CompactHotbarLayout result;
+    nativeCount = std::clamp(nativeCount, 0, HotbarSlots);
+    functionCount = std::clamp(functionCount, 0, HotbarSlots);
+    if (nativeCount + functionCount == 0) return result;
+    const int gap = std::clamp(height / 360, 2, 4);
+    const int groupGap = 4 * gap;
+    const int margin = std::clamp(height / 80, 8, 24);
+    const int desired = std::clamp(height / 27, 26, 64);
+    const int available = width - 2 * margin;
+    const int total = nativeCount + functionCount;
+    const int extra = nativeCount && functionCount ? groupGap : 0;
+    const int gaps = ((std::max)(0, nativeCount - 1) + (std::max)(0, functionCount - 1)) * gap + extra;
+    const int oneRowSize = (available - gaps) / total;
+    // At the minimum supported resolution, wrap only if a single strip
+    // would be too small to read. Both groups remain in physical-key order.
+    result.stacked = nativeCount && functionCount && oneRowSize < 26;
+    const int largestGroup = (std::max)(nativeCount, functionCount);
+    const int maxSize = result.stacked ? (available - (largestGroup - 1) * gap) / largestGroup : oneRowSize;
+    const int size = (std::min)(desired, maxSize);
+    if (size <= 12) return result;
+    result.cellSize = size;
+    result.gap = gap;
+    auto span = [size, gap](int count) { return count ? count * size + (count - 1) * gap : 0; };
+    const int nativeWidth = span(nativeCount), functionWidth = span(functionCount);
+    const int bottom = height - margin - size;
+    const int left = (width - nativeWidth - functionWidth - extra) / 2;
+    const int nativeX = result.stacked ? (width - nativeWidth) / 2 : left;
+    const int fnX = result.stacked ? (width - functionWidth) / 2 : left + nativeWidth + extra;
+    const int nativeY = result.stacked ? bottom - size - gap : bottom;
+    for (int i = 0; i < nativeCount; ++i) result.native[i] = {nativeX + i * (size + gap), nativeY, size, size};
+    for (int i = 0; i < functionCount; ++i) result.function[i] = {fnX + i * (size + gap), bottom, size, size};
+    return result;
 }
 
 // Native magic-book keys 1..7 correspond to physical digits 4..0, not to
