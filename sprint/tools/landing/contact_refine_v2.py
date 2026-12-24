@@ -81,8 +81,12 @@ def fix_contact(seq,run):
     elif ti<.44:
      w=ease((ti-.34)/.10);goal=(1-w)*rawgoal+w*R2;rot=blendrot(rot,rr2,w)
     elif ti<=.58:goal=R2.copy();rot=rr2
+    elif ti<=.62:
+     # Heel rises while the toe remains planted, extending actual support
+     # until the next foot approaches the ground. No extra airborne float.
+     u=ease((ti-.58)/.04);goal=R2.copy();rot=R.from_euler('x',18.*u,degrees=True).as_matrix()@rr2
     elif ti<.78:
-     goal=offset_release(R2,rawgoal,.58,.78,ti);swing=np.clip((ti-.58)/.20,0.,1.);goal[1]+=10*np.sin(np.pi*swing)**2;rot=blendrot(rr2,rot,ease(swing))
+     goal=offset_release(R2,rawgoal,.62,.78,ti);swing=np.clip((ti-.62)/.16,0.,1.);goal[1]+=10*np.sin(np.pi*swing)**2;release_rot=R.from_euler('x',18.,degrees=True).as_matrix()@rr2;rot=blendrot(release_rot,rot,ease(swing))
     else:goal=rawgoal
    if ti>.88:
     w=ease((ti-.88)/(t[-1]-.88));g=global_mats(p,parents);goal=(1-w)*goal+w*g[toe,:3,3];rot=blendrot(rot,g[ft,:3,:3],w)
@@ -94,27 +98,49 @@ def fix_contact(seq,run):
  # Choose the matching sprint phase after the true second support, not
  # the previously arbitrary phase 16. The captured pose at .62 s matched
  # the approved right support best near phase 22 (nearest measured joints).
- j0=31;j1=46;count=j1-j0;T=count/50.;phase0=22.;v0=(seq[j0,0,2,3]-seq[j0-1,0,2,3])*50.;z0=seq[j0,0,2,3];x0=seq[j0,0,0,3]
+ j0=29;j1=40;count=j1-j0;T=count/50.;phase0=21.;v0=(seq[j0,0,2,3]-seq[j0-1,0,2,3])*50.;z0=seq[j0,0,2,3];x0=seq[j0,0,0,3]
  seq=seq[:j1+1].copy();t0=np.arange(33)
  # Integrated phase velocity 16.7→50 frames/s, ending at phase 32.
  avg=(32.-phase0)/T;prate0=2*avg-50.
  for j in range(j0+1,j1+1):
-  u=(j-j0)/count;w=ease(u);phase=np.clip(phase0+T*(prate0*u+(50.-prate0)*(u**3-.5*u**4)),phase0,32.)
+  u=(j-j0)/count
+  # Let the final three frames be the real approved run; match its native
+  # joint velocities and preserve the original cycle entirely.
+  w=ease((j-j0)/(count-3));phase=np.clip(phase0+(j-j0),phase0,32.)
   target=run[0].copy()
   for bone in range(len(names)):
    target[bone,:3,:3]=Slerp(t0,R.from_matrix(run[:,bone,:3,:3]))(phase).as_matrix();target[bone,:3,3]=PchipInterpolator(t0,run[:,bone,:3,3],axis=0)(phase)
   seq[j]=mix(seq[j],target,w);seq[j,0,2,3]=z0+T*(v0*u+(520.-v0)*(u**3-.5*u**4));seq[j,0,0,3]=x0*(1-w)
   p=seq[j]
+  # Retain actual toe contact through the early exit blend. Its mesh sole
+  # rather than the abstract toe joint defines ground contact.
+  if j<=31:
+   g=global_mats(p,parents);rotation=g[32,:3,:3].copy();ankle=R2-rotation@p[33,:3,3];solve(p,30,31,32,ankle,rotation,pole_at(g,30,31,32),1.,g)
+   g=global_mats(p,parents);low=float(skin(g)[foot_groups[1],1].min());ankle=g[32,:3,3].copy();ankle[1]+=.15-low;solve(p,30,31,32,ankle,rotation,pole_at(g,30,31,32),1.,g)
   for th,cl,ft,group in [(26,27,28,foot_groups[0]),(30,31,32,foot_groups[1])]:
    g=global_mats(p,parents);low=float(skin(g)[group,1].min())
    if low<-.75:
     adj=g[ft,:3,3].copy();adj[1]+=-low+.1;solve(p,th,cl,ft,adj,g[ft,:3,:3].copy(),pole_at(g,th,cl,ft),1.,g)
+ # Final local release bridge: carry the right toe smoothly from the
+ # locked second support into the approaching run phase. Keep the last
+ # three approved running poses and the overall timeline unchanged.
+ start_release,end_release=31,36
+ gg=global_mats(seq,parents).copy();a=gg[start_release,33,:3,3].copy();b=gg[end_release,33,:3,3].copy()
+ vel0=(gg[start_release,33,:3,3]-gg[start_release-1,33,:3,3])*50.;vel0[0]=vel0[2]=0.
+ vel1=(gg[end_release+1,33,:3,3]-gg[end_release-1,33,:3,3])*25.
+ Tbridge=(end_release-start_release)/50.;curve=CubicHermiteSpline([0,Tbridge],np.stack([a,b]),np.stack([vel0,vel1]),axis=0)
+ keys=np.array([start_release-1,start_release,end_release,end_release+1]);time=(keys-start_release)/50.;rotcurve=RotationSpline(time,R.from_matrix(gg[keys,32,:3,:3]));pole0=pole_at(gg[start_release],30,31,32);pole1=pole_at(gg[end_release],30,31,32)
+ for j in range(start_release+1,end_release):
+  p=seq[j];ti=(j-start_release)/50.;w=ease(ti/Tbridge);rot=rotcurve(ti).as_matrix();pole=unit((1-w)*pole0+w*pole1);goal=curve(ti);ankle=goal-rot@p[33,:3,3]
+  solve(p,30,31,32,ankle,rot,pole,1.,gg[j]);g=global_mats(p,parents);low=float(skin(g)[foot_groups[1],1].min())
+  if low<-.75:
+   adj=g[32,:3,3].copy();adj[1]+=-low+.1;solve(p,30,31,32,adj,g[32,:3,:3].copy(),pole,1.,gg[j])
  seq[0]=raw[0];endz=seq[-1,0,2,3];seq[-1]=run[0];seq[-1,0,2,3]=endz
 
  g=global_mats(seq,parents)
  print('left toe max support XY drift',np.max(np.linalg.norm(g[:16,29][:,[0,2],3]-g[0,29,[0,2],3],axis=1)))
- print('right toe max second support XY drift',np.max(np.linalg.norm(g[22:30,33][:,[0,2],3]-g[22,33,[0,2],3],axis=1)))
- print('right boot floor height t=.44–.60',np.round([skin(v)[foot_groups[1],1].min() for v in g[22:30]],1))
+ print('right toe max second support XY drift',np.max(np.linalg.norm(g[22:32,33][:,[0,2],3]-g[22,33,[0,2],3],axis=1)))
+ print('right boot floor height t=.44–.60',np.round([skin(v)[foot_groups[1],1].min() for v in g[22:32]],1))
  print('hip X shift',np.round(g[::5,1,0,3],1));print('root y',np.round(seq[:13,0,1,3],1));print('floor min',min(skin(v)[:,1].min() for v in g))
  print('first knee delta xyz',np.round(g[1,[27,31],:3,3]-g[0,[27,31],:3,3],2))
  return seq

@@ -1,25 +1,8 @@
-127_25.bvh 136 223 scale 5.786438255199471 duration 0.72 travel 195.23539498145465 lateral [-1.1  4.5]
-104_13.bvh 105 185 scale 6.169333990246522 duration 0.66 travel 104.13533571917598 lateral [0.  8.9]
-incoming pose exact 0.0
-left toe max support XY drift 0.00385943070629708
-right toe max second support XY drift 0.00024963577915505786
-right boot floor height t=.44–.60 [0.2 0.2 0.2 0.1 0.1 0.1 0.1 0.1]
-hip X shift [ 2.6 -3.7 -8.5 -6.5  1.6 11.1 10.4  3.9 -0.1 -0.6]
-root y [83.4 80.2 78.2 77.4 77.6 78.5 79.9 81.7 83.6 85.6 87.3 88.7 89.6]
-floor min -0.5725975141105586
-first knee delta xyz [[-1.34  1.15  6.65]
- [-0.56 -0.13  5.75]]
-T_JUMP_2_RUNL frames 47 root end speed 519.225009842296
-127_25.bvh 136 223 scale 5.786438255199471 duration 0.72 travel 195.23539498145465 lateral [-1.1  4.5]
-104_13.bvh 105 185 scale 6.169333990246522 duration 0.66 travel 104.13533571917598 lateral [0.  8.9]
-incoming pose exact 0.0
-left toe max support XY drift 0.00385943070629708
-right toe max second support XY drift 0.00024963577915505786
-right boot floor height t=.44–.60 [0.2 0.2 0.2 0.1 0.1 0.1 0.1 0.1]
-hip X shift [ 2.6 -3.7 -8.5 -6.5  1.6 11.1 10.4  3.9 -0.1 -0.6]
-root y [83.4 80.2 78.2 77.4 77.6 78.5 79.9 81.7 83.6 85.6 87.3 88.7 89.6]
-floor min -0.5725975141105586
-first knee delta xyz [[-1.34  1.15  6.65]
- [-0.56 -0.13  5.75]]
-T_JUMP_2_MAGRUNL frames 47 root end speed 519.225009842296
-Normal/Magic: 47 frames at 50 fps (0.92s); exact native S_JUMP pose at entry; end pose matches prior approved run; root exit velocity 519.23 cm/s. Right boot floor clearance near 0.1–0.2 cm during second support. Raw capture and native fly/hang/standing/high fall left untouched.
+G2NRSprint 0.3.4 contact-constrained mocap landing
+
+Reference inputs CMU 127_25 and 104_13; original authorized Gothic II / Archolos 2.0.1 skeleton. Normal and readied magic: 41 frames at 50 fps / 0.80s. S_JUMP native hold matches first authored pose exactly; final pose matches approved sprint phase 0. Encoded MAN decode preserves last pose max matrix error 0.00199. Existing approved eight animation files byte-identical to 0.3.2 and 0.3.3. No SWIM/DIVE/FALLDN/ALAND assets in overlay. Native acrobatics, standing landing, short fall, high fall, hang, jump flight and water behavior remain native.
+
+The second real support lasts until around 0.62s, with both soles airborne >1cm for only eight 50fps frames (0.16s), compared to previous approximately 0.30s. Left/right decoded MAN toe XY drift during sustained plant: 0.68cm / 0.73cm. Normal and magic have identical lower body. First native knee lateral displacement approximately -1.34cm and -0.56cm. End speed 518.38cm/s vs 520cm/s approved sprint. The last three frames match the existing sprint phase. Windows x86 code CI completed, run 51683681667, artifact 17808141127, SHA256 7a32a664cae5b22506cccc745d276e92c4fef8f0f7616777f98f7fc35c3db3e0. Game not launched; live test needed.
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+Final right toe-off refinement (frames 32–35): cubic world-space toe trajectory, exact zero horizontal release velocity at prior plant, smooth foot orientation/pole. Decoded right-toe Z increments from frame 31: -2.99, -6.78, -7.35, -4.62, +1.35, +7.52 cm; previous abrupt -9.86 cm in one frame removed. Final VDF valid 14 resources, no swim/dive/fall/acro replacing resources. ZIP CRC verified, archive contains only Data/G2NRSprint.vdf.
