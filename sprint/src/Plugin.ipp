@@ -23,7 +23,7 @@ bool loggedUnsupported=false;
 
 void Log(const char* line) {
     std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.3.3] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.4] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -71,7 +71,7 @@ bool ActiveByName(zCModel*,const char*);
 bool LandingActive(zCModel* model) {
     return model && (HasLandingModel(model,"G2NR_SPRINT_LAND") || HasLandingModel(model,"G2NR_SPRINT_ALAND"))
         && (ActiveByName(model,"T_JUMP_2_RUNL") || ActiveByName(model,"T_JUMP_2_MAGRUNL")
-            || ActiveByName(model,"T_FALLDN_2_RUNL"));
+           );
 }
 void RemoveLanding() {
     lastLandSignature=0;
@@ -139,7 +139,8 @@ LandVariant DetectLandingVariant(zCModel* model) {
         auto* ani=model->GetAniFromAniID(id);
         if (!ani || !Eq(ani->aniName,name)) return LandVariant::None;
     }
-    return acro?LandVariant::Acrobatics:LandVariant::Normal;
+    // Acrobatic flips keep their original native landing and rollover.
+    return acro?LandVariant::None:LandVariant::Normal;
 }
 void SyncLanding(zCModel* model) {
     if (!player || !model || landOverlayFailed) return;
