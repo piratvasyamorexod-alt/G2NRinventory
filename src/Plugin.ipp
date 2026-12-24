@@ -955,17 +955,20 @@ public:
         tooltipText.DrawItems();
     }
 
-    void DrawCursor(std::optional<POINT> point) {
-        if (!point || !cursor.backTex) return;
+    enum class CursorPaint { None, System, Fallback };
+    CursorPaint DrawCursor(std::optional<POINT> point) {
+        if (!point) return CursorPaint::None;
         CURSORINFO info{};
         info.cbSize = sizeof(info);
-        if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor) return;
+        if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor) return CursorPaint::System;
+        if (!cursor.backTex) return CursorPaint::None;
         const int size = std::clamp(screen->psizey / 42, 16, 48);
         const auto alpha = zrenderer->GetAlphaBlendSource();
         zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
         Place(cursor, {static_cast<int>(point->x), static_cast<int>(point->y), size, size});
         cursor.Blit();
         zrenderer->SetAlphaBlendSource(alpha);
+        return CursorPaint::Fallback;
     }
 
     InventoryPanel() {
@@ -1344,9 +1347,37 @@ class InventorySession {
     };
     std::optional<Press> pressedItem;
 
+    struct CursorStats {
+        unsigned system = 0, fallback = 0, none = 0, paused = 0;
+        ULONGLONG totalMs = 0, maxMs = 0;
+    } stats;
+
+    void FlushCursorStats() {
+        static unsigned sessions = 0;
+        const auto count = stats.system + stats.fallback + stats.none;
+        if (count && sessions < 32) {
+            ++sessions;
+            wchar_t executable[MAX_PATH]{};
+            const DWORD size = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+            if (size && size < MAX_PATH) {
+                try {
+                    const auto path = std::filesystem::path(executable).parent_path() / L"G2NRinventory-cursor.log";
+                    std::ofstream log(path, std::ios::app);
+                    if (log) log << "Inventory " << G2NRI_VERSION << " frames=" << count
+                                 << " system=" << stats.system << " fallback=" << stats.fallback
+                                 << " none=" << stats.none << " paused=" << stats.paused
+                                 << " avg_draw_ms=" << (static_cast<double>(stats.totalMs) / count)
+                                 << " max_draw_ms=" << stats.maxMs << '\n';
+                } catch (...) {} // diagnostic only; never prevent release
+            }
+        }
+        stats = {};
+    }
+
     bool ReleaseMouse(bool reacquire = true) {
         if (!std::exchange(active, false)) return false;
         cursor.Leave();
+        FlushCursorStats();
         if (!mouseHandoff.End(zinput) || !zinput || zinput->GetDeviceEnabled(zINPUT_MOUSE)) return false;
         zinput->SetDeviceEnabled(zINPUT_MOUSE, TRUE);
         if (reacquire) ApplyMouseAcquisition();
@@ -1426,6 +1457,20 @@ public:
 
     void KeepCursorVisible() {
         if (active && HasFocus() && mouseHandoff.IsCurrent(zinput)) cursor.KeepVisible(window);
+    }
+
+    void FinishCursorDraw(ULONGLONG started) {
+        KeepCursorVisible();
+        const auto point = Position(); // refresh after expensive model draws
+        if (!point) return;
+        const auto paint = panel.DrawCursor(point);
+        if (paint == InventoryPanel::CursorPaint::System) ++stats.system;
+        else if (paint == InventoryPanel::CursorPaint::Fallback) ++stats.fallback;
+        else ++stats.none;
+        if (ogame && ogame->IsOnPause()) ++stats.paused;
+        const auto elapsed = GetTickCount64() - started;
+        stats.totalMs += elapsed;
+        stats.maxMs = (std::max)(stats.maxMs, elapsed);
     }
 
     std::optional<POINT> Position() const {
@@ -2015,14 +2060,15 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
             && !PersonalInventory(container)) || (pair.other && !pair.CanOverlay()))) CloseSession();
     if (pair.other && pair.Contains(container) && PreparePairSession(pair)) {
         if (container == pair.hero) {
-            session->KeepCursorVisible();
+            const auto started = GetTickCount64();
             session->trade.Draw(session->Position());
+            session->FinishCursorDraw(started);
         }
         return;
     }
     if (session && !session->trade.Pair().other && PersonalInventory(container)) {
         auto& inv = player->inventory2;
-        session->KeepCursorVisible();
+        const auto started = GetTickCount64();
         const auto point = session->Position();
         session->panel.Draw(inv, point, session->IsDragging());
         // The renderer can wrap and batch the native container pass. Draw the
@@ -2030,7 +2076,7 @@ void __fastcall DrawInventory(oCItemContainer* container, void* edx) {
         const bool helpOpen = session->panel.IsHelpOpen();
         GetHotbar().Draw(inv, helpOpen ? std::nullopt : point, session->DraggedItem(inv));
         if (helpOpen) session->panel.DrawHelp(point);
-        session->panel.DrawCursor(point);
+        session->FinishCursorDraw(started);
     } else {
         DrawHook(container, edx);
     }

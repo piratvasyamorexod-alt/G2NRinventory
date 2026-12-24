@@ -800,6 +800,5 @@ public:
             ui.DrawTooltip(nullptr, 0, std::nullopt);
             if (point && !deal && !ui.DrawTabTooltip(sides[0].tabs, *point)) ui.DrawTabTooltip(sides[1].tabs, *point);
         }
-        ui.DrawCursor(point);
     }
 };

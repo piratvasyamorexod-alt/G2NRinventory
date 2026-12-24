@@ -146,10 +146,15 @@ assert "if (bindings[i] >= 0)" in compact and "native[i].item->amount > 0" in co
 assert "PlaceCompactHotbar(" in compact and "Place(panel" not in compact
 assert "std::nullopt, nullptr, false" in function(hero, "void __fastcall DrawHotbarHud(oCGame* game,")
 assert "cursor.KeepVisible(window);" in capture
-assert hero.count("session->KeepCursorVisible();") == 2
+assert hero.count("session->FinishCursorDraw(started);") == 2
+assert "KeepCursorVisible();" in hero.split("void FinishCursorDraw(", 1)[1].split("\n    }", 1)[0]
+assert "const auto point = Position();" in hero.split("void FinishCursorDraw(", 1)[1].split("\n    }", 1)[0]
+assert "ui.DrawCursor(" not in trade
+assert "G2NRinventory-cursor.log" in hero
 assert "visibility.Reveal(show);" in mouse and "visibility.Release(" in mouse
 assert "CURSOR_SUPPRESSED" in mouse
 
-assert "KeyLabel(layout.Label(cell)" in compact and "screen->GetFont()->GetFontY()" in compact
-assert "Text(cell, std::to_string(InventoryLayout::NativeDigit(i))" not in compact
-assert "Text(cell, \"F\" + std::to_string(i + 1)" not in compact
+# Key/amount remain inside the larger icon cells, with no extra label band.
+assert "Text(cell, std::to_string(InventoryLayout::NativeDigit(i))" in compact
+assert 'Text(cell, "F" + std::to_string(i + 1)' in compact
+assert "previewBox(cell)" in compact

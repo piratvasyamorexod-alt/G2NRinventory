@@ -296,21 +296,6 @@ class HotbarPanel {
         text.CreateText(text.anx(x + 1), text.any(y + 1), value, 0, shadow, FALSE, TRUE);
     }
 
-    // Give key names their own line instead of drawing them over the models
-    // and stack counts in the HUD. The editable inventory row stays unchanged.
-    void KeyLabel(Box box, const std::string& label, unsigned long color) {
-        const zSTRING value(label.c_str());
-        const int width = text.GetFont()->GetFontX(value);
-        const int height = text.GetFont()->GetFontY();
-        if (width > box.width || height > box.height) return;
-        const int x = box.x + (box.width - width) / 2 - text.pposx;
-        const int y = box.y + (box.height - height) / 2 - text.pposy;
-        auto ink = Ink(color);
-        auto shadow = Ink(0xFF0A0907);
-        text.CreateText(text.anx(x), text.any(y), value, 0, ink, FALSE, TRUE);
-        text.CreateText(text.anx(x + 1), text.any(y + 1), value, 0, shadow, FALSE, TRUE);
-    }
-
     void Render(oCItem& item, oCNpcInventory& inv, Box box) {
         if (!inv.rndWorld && !world) {
             world = new zCWorld();
@@ -332,8 +317,7 @@ class HotbarPanel {
             // genuinely unassigned F-slots in the gameplay HUD.
             if (bindings[i] >= 0) functionIndices[functionCount++] = i;
         }
-        const auto layout = InventoryLayout::PlaceCompactHotbar(screen->psizex, screen->psizey,
-                                                                  nativeCount, functionCount, screen->GetFont()->GetFontY());
+        const auto layout = InventoryLayout::PlaceCompactHotbar(screen->psizex, screen->psizey, nativeCount, functionCount);
         if (!layout.cellSize) return;
         Place(text, {0, 0, screen->psizex, screen->psizey});
         text.SetFont(screen->GetFont());
@@ -352,13 +336,19 @@ class HotbarPanel {
         }
         zrenderer->SetAlphaBlendSource(alpha);
         oCItem::SetLightingSwell(FALSE);
-        const auto previewBox = [](Box cell) { return Box{cell.x + 2, cell.y + 2, cell.width - 4, cell.height - 4}; };
+        // Preserve the model size of 0.1.81 while fitting the key into the
+        // upper-left corner and the stack amount into the lower-right.
+        const auto previewBox = [](Box cell) {
+            const int inset = (std::max)(3, cell.width / 10);
+            const int size = cell.width - 2 * inset;
+            return Box{cell.x + inset, cell.y + inset + 2, size, size};
+        };
         for (int j = 0; j < nativeCount; ++j) {
             const int i = nativeIndices[j];
             const auto cell = layout.native[j];
             const auto& slot = native[i];
             Render(*slot.item, inv, previewBox(cell));
-            KeyLabel(layout.Label(cell), std::to_string(InventoryLayout::NativeDigit(i)), slot.selected ? Equipped : Bright);
+            Text(cell, std::to_string(InventoryLayout::NativeDigit(i)), slot.selected ? Equipped : Bright);
             if (slot.item->amount > 1) Text(cell, std::to_string(slot.item->amount), Bright, true);
         }
         for (int j = 0; j < functionCount; ++j) {
@@ -367,7 +357,7 @@ class HotbarPanel {
             const bool packedOnly = !stock[i].item && packed[i] > 0;
             const bool missing = !stock[i].item && !packedOnly;
             if (stock[i].item) Render(*stock[i].item, inv, previewBox(cell));
-            KeyLabel(layout.Label(cell), "F" + std::to_string(i + 1), missing ? Missing : Bright);
+            Text(cell, "F" + std::to_string(i + 1), missing ? Missing : Bright);
             if (stock[i].amount > 1 || packedOnly || missing)
                 Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
         }

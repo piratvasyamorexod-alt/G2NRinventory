@@ -112,14 +112,11 @@ inline HotbarLayout PlaceHotbar(int width, int height) {
 // the player drags or assigns an item.
 struct CompactHotbarLayout {
     std::array<Box, HotbarSlots> native{}, function{};
-    int cellSize = 0, gap = 0, labelHeight = 0;
+    int cellSize = 0, gap = 0;
     bool stacked = false;
-
-    Box Label(Box cell) const { return {cell.x, cell.Bottom() + 1, cell.width, labelHeight - 1}; }
 };
 
-inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeCount, int functionCount,
-                                               int fontHeight = 0) {
+inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeCount, int functionCount) {
     CompactHotbarLayout result;
     nativeCount = std::clamp(nativeCount, 0, HotbarSlots);
     functionCount = std::clamp(functionCount, 0, HotbarSlots);
@@ -127,8 +124,7 @@ inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeC
     const int gap = std::clamp(height / 360, 2, 4);
     const int groupGap = 4 * gap;
     const int margin = std::clamp(height / 80, 8, 24);
-    const int desired = std::clamp((height * 56 + 540) / 1080, 32, 88);
-    const int labelHeight = (std::max)(fontHeight + 3, std::clamp(height / 54, 14, 30));
+    const int desired = std::clamp((height * 64 + 540) / 1080, 32, 96);
     const int available = width - 2 * margin;
     const int total = nativeCount + functionCount;
     const int extra = nativeCount && functionCount ? groupGap : 0;
@@ -143,14 +139,13 @@ inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeC
     if (size <= 12) return result;
     result.cellSize = size;
     result.gap = gap;
-    result.labelHeight = labelHeight;
     auto span = [size, gap](int count) { return count ? count * size + (count - 1) * gap : 0; };
     const int nativeWidth = span(nativeCount), functionWidth = span(functionCount);
-    const int bottom = height - margin - labelHeight - size;
+    const int bottom = height - margin - size;
     const int left = (width - nativeWidth - functionWidth - extra) / 2;
     const int nativeX = result.stacked ? (width - nativeWidth) / 2 : left;
     const int fnX = result.stacked ? (width - functionWidth) / 2 : left + nativeWidth + extra;
-    const int nativeY = result.stacked ? bottom - size - labelHeight - gap : bottom;
+    const int nativeY = result.stacked ? bottom - size - gap : bottom;
     for (int i = 0; i < nativeCount; ++i) result.native[i] = {nativeX + i * (size + gap), nativeY, size, size};
     for (int i = 0; i < functionCount; ++i) result.function[i] = {fnX + i * (size + gap), bottom, size, size};
     return result;
