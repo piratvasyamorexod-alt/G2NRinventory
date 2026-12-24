@@ -26,7 +26,7 @@ $cmake = Join-Path $template "CMakeLists.txt"
 $body = [IO.File]::ReadAllText($cmake)
 $body = $body.Replace("project(UnionPlugin", "project(G2NRSprint")
 if ($body -notmatch "project\(G2NRSprint") { throw "Upstream CMake file changed" }
-$body += 'target_compile_options(G2NRSprint PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")' + "`r`n"
+$body += "`r`n" + 'target_compile_options(G2NRSprint PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")' + "`r`n"
 [IO.File]::WriteAllText($cmake, $body)
 cmake -S $template -B $build -G "Visual Studio 17 2022" -A Win32 -DGOTHIC_API_G2A=ON "-DPROJECT_VERSION=$pluginVersion"
 Check "CMake configure failed"
