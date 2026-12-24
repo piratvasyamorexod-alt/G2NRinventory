@@ -1,0 +1,19 @@
+moving landing duration 0.94 root speed min/max 245.1994963756455 518.5756726817345 root distance 339.33436102536956
+hips [79.2 78.3 78.  78.3 79.2 80.8 83.4 86.1 88.6 90.3 91.  90.7 90.1 89.3
+ 88.5 88.1 88.  88.  88.  88.  88.  88.  88.1 88.6 89.5 90.5 91.4 91.9
+ 91.9 91.4 90.5 89.6 89.1 89.  89.2 89.6 90.  90.5 91.  91.5 92.  92.5
+ 93.1 93.8 94.4 95.1 95.9 96.7]
+moving landing duration 0.94 root speed min/max 245.1994963756455 518.5756726817345 root distance 339.33436102536956
+hips [79.2 78.3 78.  78.3 79.2 80.8 83.4 86.1 88.6 90.3 91.  90.7 90.1 89.3
+ 88.5 88.1 88.  88.  88.  88.  88.  88.  88.1 88.6 89.5 90.5 91.4 91.9
+ 91.9 91.4 90.5 89.6 89.1 89.  89.2 89.6 90.  90.5 91.  91.5 92.  92.5
+ 93.1 93.8 94.4 95.1 95.9 96.7]
+moving landing duration 0.94 root speed min/max 245.1994963756455 518.5756726817345 root distance 339.33436102536956
+hips [103.8 103.6 103.2 102.5 101.8 100.6  98.7  96.5  94.2  92.3  91.   90.2
+  89.4  88.8  88.3  88.   88.   88.   88.   88.   88.   88.   88.1  88.6
+  89.5  90.5  91.4  91.9  91.9  91.4  90.5  89.6  89.1  89.   89.2  89.6
+  90.   90.5  91.   91.5  92.   92.5  93.1  93.8  94.4  95.1  95.9  96.7]
+G2NR_SPRINT_LAND [('T_JUMP_2_RUNL', 'S_RUNL', 48), ('T_JUMP_2_MAGRUNL', 'S_MAGRUNL', 48), ('T_FALLDN_2_RUNL', 'S_RUNL', 48)]
+G2NR_SPRINT_ALAND [('T_JUMP_2_RUNL', 'S_RUNL', 31), ('T_JUMP_2_MAGRUNL', 'S_MAGRUNL', 31), ('T_FALLDN_2_RUNL', 'S_RUNL', 47)]
+Normal/Magic knee pole check: maximum angular departure from forward plane for internal frames: left 4.41°, right 6.84°; no sideways bending beyond 30°. Boot floor min -0.3 cm, all 48 poses verified using user-authorized Gothic mesh. Last frame matches approved sprint pose.
+Reference: CMU Graphics Lab Motion Capture Database 104_13 StumbleWalk, frames 105–185; 127_26 Run Jump Over. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.

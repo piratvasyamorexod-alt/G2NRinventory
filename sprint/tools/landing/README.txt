@@ -1,0 +1,8 @@
+G2NRSprint 0.3.3 – moving landing transition
+
+Compile the Windows code from the repository branch feat/standalone-sprint. Code commit 12f0a9a4950ff5c5179cd35161e140d30f10fe0d (CI run 51679512416).
+The asset scripts require Python, NumPy and SciPy. Place the original Gothic II / Archolos 2.0.1 files HUMANS.MDH, ARMOR_LEATHER_L.MDM, HUMANS-S_JUMP.MAN, HUMANS-S_FALLDN.MAN, HUMANS-T_JUMP_2_STAND.MAN, HUMANS-T_FALLDN_2_STAND.MAN, HUMANS_ACROBATIC-T_JUMP_2_RUNL.MAN, HUMANS_ACROBATIC-T_FALLDN_2_RUNL.MAN and HUMANS-T_RUNL_2_JUMP.MAN (preview only) inside animation/extracted; they are not redistributed. The approved run overlay files live in animation/sprint-overlay-v10. Run python animation/build_land_assets.py; verified six new MAN files, two MSBs and two MDHs appear under animation/overlay_assets. The final package combines code VDF and these ten plus eight approved animation resources.
+
+Only verified native graph transitions from jump/short fall to forward sprint are replaced. Standing landing, jump takeoff, fall damage, ledge grabbing, swim and dive behavior are unchanged. Standard landing lasts 0.94s with smooth acceleration; acrobatics preserves the native roll and only blends the tail into sprint. Unknown or differently shaped native transitions retain their original animations.
+
+Motion reference: The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. Clip 104_13 StumbleWalk and trial 127_26 Run Jump Over were analyzed; their raw capture files are not included. The new animation uses authored foot-contact targets, a stable knee pole, and the measured lateral torso-roll trace.
