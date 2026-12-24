@@ -149,3 +149,7 @@ assert "cursor.KeepVisible(window);" in capture
 assert hero.count("session->KeepCursorVisible();") == 2
 assert "visibility.Reveal(show);" in mouse and "visibility.Release(" in mouse
 assert "CURSOR_SUPPRESSED" in mouse
+
+assert "KeyLabel(layout.Label(cell)" in compact and "screen->GetFont()->GetFontY()" in compact
+assert "Text(cell, std::to_string(InventoryLayout::NativeDigit(i))" not in compact
+assert "Text(cell, \"F\" + std::to_string(i + 1)" not in compact

@@ -274,25 +274,28 @@ int main() {
             assert(NativeSpellKey(i) == (i < 3 ? 0 : i - 2));
         }
         for (int n = 0; n <= 10; ++n) for (int f = 0; f <= 10; ++f) {
-            const auto compact = PlaceCompactHotbar(viewport.width, viewport.height, n, f);
+            const auto compact = PlaceCompactHotbar(viewport.width, viewport.height, n, f, viewport.height / 54);
             if (n + f == 0) { assert(compact.cellSize == 0); continue; }
-            assert(compact.cellSize >= 26 && compact.cellSize <= 64);
+            assert(compact.cellSize >= 32 && compact.cellSize <= 88);
+            assert(compact.labelHeight >= viewport.height / 54 + 3);
             for (int i = 0; i < n; ++i) {
                 const auto cell = compact.native[i];
-                assert(cell.x >= 0 && cell.Right() <= viewport.width && cell.Bottom() < viewport.height);
+                assert(cell.x >= 0 && cell.Right() <= viewport.width && compact.Label(cell).Bottom() < viewport.height);
+                assert(compact.Label(cell).y > cell.Bottom());
                 if (i) assert(cell.x - compact.native[i - 1].Right() == compact.gap);
             }
             for (int i = 0; i < f; ++i) {
                 const auto cell = compact.function[i];
-                assert(cell.x >= 0 && cell.Right() <= viewport.width && cell.Bottom() < viewport.height);
+                assert(cell.x >= 0 && cell.Right() <= viewport.width && compact.Label(cell).Bottom() < viewport.height);
+                assert(compact.Label(cell).y > cell.Bottom());
                 if (i) assert(cell.x - compact.function[i - 1].Right() == compact.gap);
             }
             if (n && f) {
-                if (compact.stacked) assert(compact.native[0].Bottom() + compact.gap == compact.function[0].y);
+                if (compact.stacked) assert(compact.Label(compact.native[0]).Bottom() + compact.gap == compact.function[0].y);
                 else assert(compact.function[0].x - compact.native[n-1].Right() == 4 * compact.gap
                             && compact.native[0].y == compact.function[0].y);
             }
-            if (viewport.width == 1920) assert(!compact.stacked && compact.cellSize == 40);
+            if (viewport.width == 1920) assert(!compact.stacked && compact.cellSize == 56);
         }
 
         const int padding = std::clamp(viewport.height / 80, 8, 16);
