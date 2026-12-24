@@ -16,7 +16,7 @@ bool loggedUnsupported=false;
 
 void Log(const char* line) {
     std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.2.0] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.0] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -62,7 +62,8 @@ bool ConflictingRunOverlay(zCModel* model) {
             const auto* ani=proto->protoAnis[j];
             if (ani && (Eq(ani->aniName,"S_RUNL") || Eq(ani->aniName,"T_RUN_2_RUNL")
                 || Eq(ani->aniName,"T_RUNL_2_RUN") || Eq(ani->aniName,"S_MAGRUNL")
-                || Eq(ani->aniName,"T_MAGRUN_2_MAGRUNL") || Eq(ani->aniName,"T_MAGRUNL_2_MAGRUN"))) return true;
+                || Eq(ani->aniName,"T_MAGRUN_2_MAGRUNL") || Eq(ani->aniName,"T_MAGRUNL_2_MAGRUN")
+                || Eq(ani->aniName,"S_SWIMF"))) return true;
         }
     }
     return false;
@@ -85,11 +86,18 @@ bool MovementSafe() {
     if (mode!=NPC_WEAPON_NONE && mode!=NPC_WEAPON_MAG) return false;
     if (mode==NPC_WEAPON_NONE && (player->GetLeftHand() || player->GetRightHand())) return false;
     auto* ai=player->GetAnictrl();
-    if (!ai || ai->walkmode!=ANI_WALKMODE_RUN || ai->GetActionMode()>=ANI_ACTION_WATERWALK
-        || ai->aboveFloor>50.0f) return false;
+    if (!ai) return false;
     const int bs=player->GetBodyState();
     if (bs & BS_MOD_ACTIVE) return false;
     const int body=bs & BS_ONLY_STATE;
+    const auto action=ai->GetActionMode();
+    // Only forward surface locomotion is overridden by the MSB. Idle,
+    // backwards swimming, climbing, drowning and diving remain native.
+    // Water depth must not be used as an airborne check while swimming.
+    if (body==BS_SWIM && action==ANI_ACTION_SWIM)
+        return mode==NPC_WEAPON_NONE;
+    if (ai->walkmode!=ANI_WALKMODE_RUN || action>=ANI_ACTION_WATERWALK
+        || ai->aboveFloor>50.0f) return false;
     return body==BS_STAND || body==BS_RUN || body==BS_SPRINT;
 }
 void Remove() {
@@ -105,7 +113,8 @@ void RemoveWhenGrounded() {
     if (!player) return;
     const auto* ai=player->GetAnictrl();
     const int body=player->GetBodyState() & BS_ONLY_STATE;
-    if (ai && (ai->aboveFloor>50.0f || body==BS_JUMP || body==BS_FALL)) return;
+    if (ai && (body==BS_JUMP || body==BS_FALL ||
+        (ai->aboveFloor>50.0f && body!=BS_SWIM && body!=BS_DIVE))) return;
     Remove();
 }
 void Reset() {
