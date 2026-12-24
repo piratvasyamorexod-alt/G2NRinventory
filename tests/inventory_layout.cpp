@@ -265,11 +265,21 @@ int main() {
     for (const auto viewport : {Box{0, 0, 480, 360}, Box{0, 0, 1920, 1080}, Box{0, 0, 3840, 2160}}) {
         const auto bar = PlaceHotbar(viewport.width, viewport.height);
         assert(bar.bounds.x > 0 && bar.bounds.Right() < viewport.width && bar.bounds.Bottom() < viewport.height);
-        assert(bar.bounds.y > 3 * viewport.height / 4 && bar.bounds.x == (viewport.width - bar.bounds.width) / 2);
+        const auto nativeBar = PlaceNativeHotbar(viewport.width, viewport.height);
+        const auto background = HotbarBackground(viewport.width, viewport.height);
+        assert(bar.bounds.y > 2 * viewport.height / 3 && bar.bounds.x == (viewport.width - bar.bounds.width) / 2);
+        assert(nativeBar.bounds.x == bar.bounds.x && nativeBar.bounds.width == bar.bounds.width);
+        assert(background.y == bar.bounds.y && background.Bottom() == nativeBar.bounds.Bottom());
+        assert(background.Bottom() < viewport.height);
         for (int i = 0; i < HotbarSlots; ++i) {
             const auto cell = bar.Cell(i);
             assert(bar.Hit(cell.x, cell.y) == i && bar.Hit(cell.Right() - 1, cell.Bottom() - 1) == i);
             assert(bar.Hit(cell.Right(), cell.y) == -1);
+            const auto native = nativeBar.Cell(i);
+            assert(native.x == cell.x && native.width == cell.width && native.height == cell.height);
+            assert(native.y - cell.Bottom() == bar.gap && bar.Hit(native.x, native.y) == -1);
+            assert(NativeDigit(i) == (i + 1) % 10);
+            assert(NativeSpellKey(i) == (i < 3 ? 0 : i - 2));
         }
 
         const int padding = std::clamp(viewport.height / 80, 8, 16);

@@ -96,7 +96,7 @@ struct HotbarLayout {
     }
 };
 
-inline HotbarLayout PlaceHotbar(int width, int height) {
+inline HotbarLayout PlaceNativeHotbar(int width, int height) {
     const int gap = std::clamp(height / 450, 2, 4);
     const int inset = 2 * gap;
     const int maxSize = (width - 2 * inset - (HotbarSlots + 1) * gap) / HotbarSlots;
@@ -106,6 +106,25 @@ inline HotbarLayout PlaceHotbar(int width, int height) {
     const int bottomMargin = std::clamp(height / 60, 8, 28);
     return {{(width - barWidth) / 2, height - bottomMargin - barHeight, barWidth, barHeight}, size, gap, inset};
 }
+
+// The editable F-row sits one cell above the native numeric row. Both rows
+// share a single background, matching the horizontal spacing vertically.
+inline HotbarLayout PlaceHotbar(int width, int height) {
+    auto upper = PlaceNativeHotbar(width, height);
+    upper.bounds.y -= upper.cellSize + upper.gap;
+    return upper;
+}
+
+inline Box HotbarBackground(int width, int height) {
+    const auto upper = PlaceHotbar(width, height);
+    const auto lower = PlaceNativeHotbar(width, height);
+    return {upper.bounds.x, upper.bounds.y, upper.bounds.width, lower.bounds.Bottom() - upper.bounds.y};
+}
+
+// Native magic-book keys 1..7 correspond to physical digits 4..0, not to
+// spell IDs or the order of inventory items. Slot 3 recalls the last spell.
+inline constexpr int NativeDigit(int slot) { return (slot + 1) % 10; }
+inline constexpr int NativeSpellKey(int slot) { return slot >= 3 && slot < HotbarSlots ? slot - 2 : 0; }
 
 struct HelpCard {
     Box frame, close, body, version;

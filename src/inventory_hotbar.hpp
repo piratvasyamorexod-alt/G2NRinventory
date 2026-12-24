@@ -231,6 +231,41 @@ void UseHotbar(int slot) {
     events->OnMessage(new oCMsgManipulate(type, symbol->name, 0), player);
 }
 
+// Only borrow objects owned by the native equipment/magic book for this
+// frame. Do not assign keys, materialize packed stock, or call script code.
+struct NativeHotbarSlot {
+    oCItem* item = nullptr;
+    bool selected = false;
+};
+
+std::array<NativeHotbarSlot, HotbarSlots> ReadNativeHotbar(oCNpc& npc) {
+    std::array<NativeHotbarSlot, HotbarSlots> result{};
+    const int mode = npc.GetWeaponMode();
+    result[0].item = npc.GetEquippedMeleeWeapon();
+    result[1].item = npc.GetEquippedRangedWeapon();
+    result[0].selected = result[0].item && mode >= NPC_WEAPON_DAG && mode <= NPC_WEAPON_2HS;
+    result[1].selected = result[1].item && (mode == NPC_WEAPON_BOW || mode == NPC_WEAPON_CBOW);
+
+    // Use the existing book rather than initializing one from the render path.
+    auto* book = npc.mag_book;
+    if (!book || (book->owner && book->owner != &npc)) return result;
+    const int count = book->spells.GetNumInList();
+    if (count <= 0 || count != book->spellitems.GetNumInList()) return result;
+    oCSpell* selected = nullptr;
+    if (book->spellnr >= 0 && book->spellnr < count) selected = book->GetSelectedSpell();
+    if (selected) {
+        result[2].item = book->GetSpellItem(selected);
+        result[2].selected = result[2].item && mode == NPC_WEAPON_MAG;
+    }
+    for (int i = 3; i < HotbarSlots; ++i) {
+        auto* spell = book->GetSpellByKey(InventoryLayout::NativeSpellKey(i));
+        if (!spell) continue;
+        result[i].item = book->GetSpellItem(spell);
+        result[i].selected = result[i].item && selected == spell && mode == NPC_WEAPON_MAG;
+    }
+    return result;
+}
+
 class HotbarPanel {
     zCView panel{0, 0, 8192, 8192};
     zCView solid{0, 0, 8, 8};
@@ -270,6 +305,32 @@ class HotbarPanel {
         DrawItemPreview(item, inv.rndWorld ? inv.rndWorld : world, preview);
     }
 
+    void DrawNativeSlots(oCNpcInventory& inv, const InventoryLayout::HotbarLayout& layout) {
+        if (!player) return;
+        const auto slots = ReadNativeHotbar(*player);
+        Place(text, layout.bounds);
+        text.ClrPrintwin();
+        const auto alpha = zrenderer->GetAlphaBlendSource();
+        zrenderer->SetAlphaBlendSource(zRND_ALPHA_SOURCE_MATERIAL);
+        for (int i = 0; i < HotbarSlots; ++i) {
+            const auto cell = layout.Cell(i);
+            Fill(cell, slots[i].selected ? Equipped : Rule);
+            Fill({cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2},
+                 slots[i].selected ? 0xFF292D1E : 0xFF1D2018);
+        }
+        zrenderer->SetAlphaBlendSource(alpha);
+        for (int i = 0; i < HotbarSlots; ++i) {
+            const auto cell = layout.Cell(i);
+            auto* item = slots[i].item;
+            if (item && item->amount > 0) {
+                Render(*item, inv, {cell.x + 6, cell.y + 8, cell.width - 12, cell.height - 12});
+                if (item->amount > 1) Text(cell, std::to_string(item->amount), Bright, true);
+            }
+            Text(cell, std::to_string(InventoryLayout::NativeDigit(i)), slots[i].selected ? Bright : Bronze);
+        }
+        text.DrawItems();
+    }
+
 public:
     HotbarPanel() {
         InitSprite(panel, "G2NRI_PANEL.TGA", 248);
@@ -298,7 +359,7 @@ public:
         }
         const auto layout = InventoryLayout::PlaceHotbar(screen->psizex, screen->psizey);
         const auto hover = point ? layout.Hit(point->x, point->y) : -1;
-        Place(panel, layout.bounds);
+        Place(panel, InventoryLayout::HotbarBackground(screen->psizex, screen->psizey));
         Place(text, layout.bounds);
         text.SetFont(screen->GetFont());
         text.ClrPrintwin();
@@ -326,6 +387,7 @@ public:
                 Text(cell, std::to_string(stock[i].amount), missing ? Missing : Bright, true);
         }
         text.DrawItems();
+        DrawNativeSlots(inv, InventoryLayout::PlaceNativeHotbar(screen->psizex, screen->psizey));
         if (dragged && point) {
             const int size = layout.cellSize;
             const int x = std::clamp(static_cast<int>(point->x) + 15, 1, screen->psizex - size - 1);

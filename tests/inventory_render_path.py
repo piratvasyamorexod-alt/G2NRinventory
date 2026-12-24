@@ -131,3 +131,13 @@ assert "GetBaseClass(symbol)" in function(hotbar, "bool IsPlainHotbarPack(")
 assert "CallFunc" not in warm + guard and ".IsIn(" not in warm + guard
 assert "const PackedPreviewLoadScope loading;" in function(tracking, "void __fastcall LoadHistory(oCGame* game,")
 assert "const PackedPreviewLoadScope loading;" in function(tracking, "void __fastcall NewGame(oCGame* game,")
+
+# Native numeric slots reflect the live spell book; never change input or stock.
+native_slots = function(hotbar, "std::array<NativeHotbarSlot, HotbarSlots> ReadNativeHotbar(")
+assert "npc.GetEquippedMeleeWeapon()" in native_slots and "npc.GetEquippedRangedWeapon()" in native_slots
+assert "book->GetSelectedSpell()" in native_slots and "book->GetSpellByKey(InventoryLayout::NativeSpellKey(i))" in native_slots
+assert "book->GetSpellItem(spell)" in native_slots and "npc.mag_book" in native_slots
+for forbidden in ("Register(", "DeRegister(", "NextRegisterAt(", "SetFrontSpell(", "HandleEvent(", "SetKey(", "Unpack", "CallFunc("):
+    assert forbidden not in native_slots
+assert "DrawNativeSlots(inv, InventoryLayout::PlaceNativeHotbar(" in hotbar_draw
+assert "InventoryLayout::HotbarBackground(" in hotbar_draw
