@@ -4,6 +4,8 @@
 #include <fstream>
 #include <utility>
 #include <string_view>
+#include <filesystem>
+#include <string>
 namespace GOTHIC_NAMESPACE {
 namespace {
 constexpr unsigned long HumanChecksum=0xc63488c2UL;
@@ -12,11 +14,50 @@ G2NRSprint::State state;
 bool changingWorld=false, shuttingDown=false;
 oCNpc* knownHero=nullptr;
 zCWorld* knownWorld=nullptr;
-bool loggedUnsupported=false;
+bool loggedUnsupported=false, loggedStartup=false;
+const zCModelAni* lastTraceAni=nullptr;
+const char* lastBlock=nullptr;
+std::filesystem::path LogPath() {
+    wchar_t exe[1024]{};
+    const DWORD n=GetModuleFileNameW(nullptr,exe,1024);
+    if (n>0 && n<1024) return std::filesystem::path(exe).parent_path()/"G2NRSprint.log";
+    return "G2NRSprint.log";
+}
 
 void Log(const char* line) {
-    std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.1.0] " << line << '\n';
+    std::ofstream file(LogPath(), std::ios::app);
+    if (file) file << "[G2NRSprint 0.1.1] " << line << '\n';
+}
+void Block(const char* reason) {
+    if (lastBlock==reason) return;
+    lastBlock=reason;
+    if (reason) Log(reason);
+}
+void TraceAni(zCModel* model) {
+    if (!model || !state.enabled) return;
+    for (auto* a : model->aniChannels) {
+        if (!a || !a->protoAni || a->isFadingOut) continue;
+        auto* ani=a->protoAni;
+        const char* name=ani->aniName.ToChar();
+        if (_stricmp(name,"S_RUNL")!=0 && _stricmp(name,"T_RUN_2_RUNL")!=0 && _stricmp(name,"T_RUNL_2_RUN")!=0) continue;
+        if (lastTraceAni==ani) return;
+        lastTraceAni=ani;
+        std::string line="active ";
+        line+=name; line+=" source="; line+=ani->ascName.ToChar();
+        line+=" frames="+std::to_string(ani->numFrames);
+        line+=" fps="+std::to_string(ani->fpsRate);
+        Log(line.c_str()); return;
+    }
+    lastTraceAni=nullptr;
+}
+void TraceResolved(zCModel* model) {
+    if (!model) return;
+    const auto id=model->GetAniIDFromAniName(zSTRING("S_RUNL"));
+    auto* a=id>=0 ? model->GetAniFromAniID(id) : nullptr;
+    if (!a) { Log("resolved S_RUNL absent"); return; }
+    std::string line="resolved S_RUNL source=";
+    line+=a->ascName.ToChar(); line+=" frames="+std::to_string(a->numFrames);
+    line+=" fps="+std::to_string(a->fpsRate); Log(line.c_str());
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -25,9 +66,10 @@ bool Focus() {
 bool Eq(const zSTRING& s,const char* text) {
     return _stricmp(s.ToChar(),text)==0;
 }
+bool IsOwnName(const zSTRING& name);
 bool OwnOverlay(const oCNpc& hero) {
     for (int i=0;i<hero.activeOverlays.GetNumInList();++i)
-        if (Eq(hero.activeOverlays[i],Overlay)) return true;
+        if (IsOwnName(hero.activeOverlays[i])) return true;
     return false;
 }
 bool IsOwnName(const zSTRING& name) {
@@ -43,6 +85,7 @@ bool OwnPrototype(const zCModelPrototype* proto) {
 }
 bool ModelHasOwn(zCModel* model) {
     if (!model) return false;
+    if (model->HasAppliedModelProtoOverlay(zSTRING(Overlay))) return true;
     for (int i=1;i<model->modelProtoList.GetNumInList();++i)
         if (OwnPrototype(model->modelProtoList[i])) return true;
     return false;
@@ -115,21 +158,24 @@ void Tick() {
     }
     const bool down=(GetAsyncKeyState('Y') & 0x8000)!=0 || (zinput && zinput->KeyPressed(KEY_Y));
     state.release(down);
-    if (!state.enabled || state.saving || !MovementSafe()) { RemoveWhenGrounded(); return; }
+    if (!loggedStartup) { Log("initialized; pressed Y toggles custom sprint"); loggedStartup=true; }
+    if (!state.enabled || state.saving) { lastTraceAni=nullptr; Block(nullptr); RemoveWhenGrounded(); return; }
+    if (!MovementSafe()) { Block("suspended: native movement/context (armed, item, menu, water or other action)"); RemoveWhenGrounded(); return; }
     auto* model=player->GetModel();
     if (!Compatible(model)) {
         Remove();
         if (!loggedUnsupported) { Log("unsupported model hierarchy; sprint suspended"); loggedUnsupported=true; }
         return;
     }
-    if (ConflictingRunOverlay(model)) { Remove(); return; }
-    if (OwnOverlay(*player) && ModelHasOwn(model)) return;
+    if (ConflictingRunOverlay(model)) { Block("suspended: competing run overlay"); Remove(); return; }
+    Block(nullptr);
+    if (OwnOverlay(*player) && ModelHasOwn(model)) { TraceAni(model); return; }
     if (OwnOverlay(*player)) player->RemoveOverlay(zSTRING(Overlay));
     player->ApplyOverlay(zSTRING(Overlay));
     if (!OwnOverlay(*player) || !ModelHasOwn(player->GetModel())) {
         state.enabled=false;
         Remove(); Log("overlay application failed; sprint disabled");
-    } else Log("overlay applied");
+    } else { Log("overlay applied"); TraceResolved(player->GetModel()); TraceAni(player->GetModel()); }
 }
 int __fastcall HandleY(oCGame*,void*,int);
 auto KeyHook=Union::CreateHook(SIGNATURE_OF(&oCGame::HandleEvent),&HandleY,Union::HookType::Hook_Detours);
