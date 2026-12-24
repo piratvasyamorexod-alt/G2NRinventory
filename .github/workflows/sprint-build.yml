@@ -1,0 +1,28 @@
+name: Build G2NRSprint
+on:
+  push:
+    branches: [feat/standalone-sprint]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  state-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          c++ -std=c++17 -Wall -Wextra -Werror sprint/tests/state.cpp -o sprint-state
+          ./sprint-state
+  windows:
+    needs: state-tests
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Union plugin
+        shell: powershell
+        run: ./sprint/Build-Windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: G2NRSprint-code
+          path: sprint/release/G2NRSprint-code.vdf
+          if-no-files-found: error

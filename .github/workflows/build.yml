@@ -1,5 +1,8 @@
 name: Build G2NRinventory
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches-ignore: [feat/standalone-sprint]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
