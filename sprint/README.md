@@ -1,5 +1,3 @@
-# G2NRSprint 0.3.1 (animation-only fallback)
+# G2NRSprint 0.3.2
 
-Y toggles sprint for unarmed, readied magic and forward surface swimming. Based on in-game feedback, 0.3.1 retains the exact original S_SWIMF motion samples and native sound events, increasing its animation rate from 25 to 35 FPS. The tested 0.3.0 DLL and land/magic clips are byte-identical. Native idle, backwards swimming, diving, drowning, climbing, casting and other weapon animations are not modified.
-
-`sprint/tools/retime_native_swim.py` takes locally owned Gothic II animation inputs and the 0.3.0 overlay directory, then produces the retimed output without redistributing the base game files in the repository. The code-only CI artifact requires the separately generated animation overlay to be installable.
+Fix surface swim-to-dive transition: the land and spell overlay no longer contains any swim animation. The native player S_SWIMF clip is accelerated using the model-local time scale only during the engine animation update while Y sprint is enabled and normal forward surface swimming is active. Native transition IDs, diving and idle remain intact. Entry/exit/dive blends are explicitly excluded. Prior time scale is restored immediately; no shared prototype or global timing changes.

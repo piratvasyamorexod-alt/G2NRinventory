@@ -1,6 +1,7 @@
 #pragma once
 #include "sprint_state.hpp"
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <utility>
 #include <string_view>
@@ -16,7 +17,7 @@ bool loggedUnsupported=false;
 
 void Log(const char* line) {
     std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.3.0] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.2] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -62,8 +63,7 @@ bool ConflictingRunOverlay(zCModel* model) {
             const auto* ani=proto->protoAnis[j];
             if (ani && (Eq(ani->aniName,"S_RUNL") || Eq(ani->aniName,"T_RUN_2_RUNL")
                 || Eq(ani->aniName,"T_RUNL_2_RUN") || Eq(ani->aniName,"S_MAGRUNL")
-                || Eq(ani->aniName,"T_MAGRUN_2_MAGRUNL") || Eq(ani->aniName,"T_MAGRUNL_2_MAGRUN")
-                || Eq(ani->aniName,"S_SWIMF"))) return true;
+                || Eq(ani->aniName,"T_MAGRUN_2_MAGRUNL") || Eq(ani->aniName,"T_MAGRUNL_2_MAGRUN"))) return true;
         }
     }
     return false;
@@ -91,11 +91,6 @@ bool MovementSafe() {
     if (bs & BS_MOD_ACTIVE) return false;
     const int body=bs & BS_ONLY_STATE;
     const auto action=ai->GetActionMode();
-    // Only forward surface locomotion is overridden by the MSB. Idle,
-    // backwards swimming, climbing, drowning and diving remain native.
-    // Water depth must not be used as an airborne check while swimming.
-    if (body==BS_SWIM && action==ANI_ACTION_SWIM)
-        return mode==NPC_WEAPON_NONE;
     if (ai->walkmode!=ANI_WALKMODE_RUN || action>=ANI_ACTION_WATERWALK
         || ai->aboveFloor>50.0f) return false;
     return body==BS_STAND || body==BS_RUN || body==BS_SPRINT;
@@ -157,6 +152,44 @@ int __fastcall HandleY(oCGame* game,void* edx,int key) {
         Log(state.enabled?"Y: sprint enabled":"Y: sprint disabled");
     }
     return TRUE;
+}
+// Speed the player's native surface swim cycle without replacing its animation
+// prototype. Native animation IDs and transition graph therefore remain intact.
+// No raw channel enumeration or persistent writes to shared animation prototypes.
+bool ActiveByName(zCModel* model,const char* name) {
+    const int id=model->GetAniIDFromAniName(zSTRING(name));
+    if (id<0) return false;
+    auto* ani=model->GetAniFromAniID(id);
+    return ani && Eq(ani->aniName,name) && model->IsAniActive(ani);
+}
+bool FastSurfaceSwim(zCModel* model) {
+    if (!state.enabled || !player || model!=player->GetModel() || !Context()
+        || !Compatible(model) || player->GetWeaponMode()!=NPC_WEAPON_NONE
+        || player->GetLeftHand() || player->GetRightHand()
+        || player->GetInteractMob() || player->interactItem) return false;
+    const auto* ai=player->GetAnictrl();
+    const int bs=player->GetBodyState();
+    if (!ai || ai->GetActionMode()!=ANI_ACTION_SWIM || (bs & BS_MOD_ACTIVE)
+        || (bs & BS_ONLY_STATE)!=BS_SWIM || OwnOverlay(*player) || ModelHasOwn(model)) return false;
+    if (!ActiveByName(model,"S_SWIMF")) return false;
+    // Leave all entry/exit/dive blends at their native playback rate even
+    // when the surface clip is still fading out.
+    return !ActiveByName(model,"T_SWIM_2_DIVE") && !ActiveByName(model,"T_SWIMF_2_DIVE")
+        && !ActiveByName(model,"T_SWIMF_2_SWIM") && !ActiveByName(model,"T_SWIMF_2_WALKWL")
+        && !ActiveByName(model,"T_SWIM_2_SWIMF") && !ActiveByName(model,"T_WALKWL_2_SWIMF")
+        && !ActiveByName(model,"T_SWIM_2_HANG");
+}
+void __fastcall AdvanceAnis(zCModel*,void*);
+auto AdvanceAnisHook=Union::CreateHook(SIGNATURE_OF(&zCModel::AdvanceAnis),&AdvanceAnis,Union::HookType::Hook_Detours);
+void __fastcall AdvanceAnis(zCModel* model,void* edx) {
+    if (!model || !FastSurfaceSwim(model) || !std::isfinite(model->timeScale)
+        || model->timeScale<=0.f) { AdvanceAnisHook(model,edx); return; }
+    // Model-local and scoped to the engine's animation update. No change
+    // to other NPCs, saved state, scripted animation FPS or global timer.
+    const float prior=model->timeScale;
+    model->timeScale=prior*1.4f;
+    AdvanceAnisHook(model,edx);
+    model->timeScale=prior;
 }
 void __fastcall Render(oCGame*,void*);
 auto RenderHook=Union::CreateHook(SIGNATURE_OF(&oCGame::Render),&Render,Union::HookType::Hook_Detours);
