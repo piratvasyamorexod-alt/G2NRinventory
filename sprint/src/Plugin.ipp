@@ -16,7 +16,7 @@ bool loggedUnsupported=false;
 
 void Log(const char* line) {
     std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.1.0] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.2.0] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -61,7 +61,8 @@ bool ConflictingRunOverlay(zCModel* model) {
         for (int j=0;j<proto->protoAnis.GetNumInList();++j) {
             const auto* ani=proto->protoAnis[j];
             if (ani && (Eq(ani->aniName,"S_RUNL") || Eq(ani->aniName,"T_RUN_2_RUNL")
-                || Eq(ani->aniName,"T_RUNL_2_RUN"))) return true;
+                || Eq(ani->aniName,"T_RUNL_2_RUN") || Eq(ani->aniName,"S_MAGRUNL")
+                || Eq(ani->aniName,"T_MAGRUN_2_MAGRUNL") || Eq(ani->aniName,"T_MAGRUNL_2_MAGRUN"))) return true;
         }
     }
     return false;
@@ -78,8 +79,11 @@ bool Context() {
     return true;
 }
 bool MovementSafe() {
-    if (!Context() || player->GetWeaponMode()!=NPC_WEAPON_NONE || player->GetLeftHand() || player->GetRightHand()
-        || player->GetInteractMob() || player->interactItem) return false;
+    if (!Context() || player->GetInteractMob() || player->interactItem) return false;
+    const int mode=player->GetWeaponMode();
+    // Readied magic has its own native locomotion names. Physical weapons remain excluded.
+    if (mode!=NPC_WEAPON_NONE && mode!=NPC_WEAPON_MAG) return false;
+    if (mode==NPC_WEAPON_NONE && (player->GetLeftHand() || player->GetRightHand())) return false;
     auto* ai=player->GetAnictrl();
     if (!ai || ai->walkmode!=ANI_WALKMODE_RUN || ai->GetActionMode()>=ANI_ACTION_WATERWALK
         || ai->aboveFloor>50.0f) return false;

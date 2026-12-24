@@ -1,3 +1,3 @@
-# G2NRSprint 0.1.2
+# G2NRSprint 0.2.0
 
-Emergency package: the verified 0.1.0 native DLL is restored byte-for-byte, and the 0.1.1 animation assets are retained locally. A crash in 0.1.1's per-frame diagnostic occurred at the read of zCModelAniActive::protoAni after iterating all six channel slots without a valid-active count. The rollback removes that diagnostic entirely. Y toggles unarmed sprint. The code-only CI artifact is not the complete installable package; local assembly adds the approved animation overlay.
+Y toggles sprint for unarmed and readied magic modes. The approved normal and right-hand spell cycles use separate native locomotion slots. Casting, weapon draw/sheath and other weapon animations are untouched. Native conditions and overlay lifecycle remain in place; no raw animation-channel diagnostics. The code-only CI artifact requires the separately generated animation overlay to be installable.
