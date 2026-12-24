@@ -142,7 +142,10 @@ for forbidden in ("Register(", "DeRegister(", "NextRegisterAt(", "SetFrontSpell(
 assert "DrawCompact(inv, stock, packed, bindings)" in hotbar_draw
 assert "if (!editing)" in hotbar_draw
 compact = hotbar.split("    void DrawCompact(", 1)[1].split("\n    }\n\npublic:", 1)[0]
-assert "if (bindings[i] >= 0)" in compact and "native[i].item->amount > 0" in compact
+assert "InventoryLayout::FunctionHudVisible(bindings[i], stock[i].amount)" in compact
+assert "native[i].item->amount > 0" in compact
+assert "SetHotbar(" not in compact
+assert "stock[i].amount += (std::min)(packed[i], INT_MAX - stock[i].amount);" in hotbar_draw
 assert "PlaceCompactHotbar(" in compact and "Place(panel" not in compact
 assert "std::nullopt, nullptr, false" in function(hero, "void __fastcall DrawHotbarHud(oCGame* game,")
 assert "cursor.KeepVisible(window);" in capture

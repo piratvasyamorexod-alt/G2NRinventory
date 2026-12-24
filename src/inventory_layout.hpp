@@ -153,6 +153,11 @@ inline CompactHotbarLayout PlaceCompactHotbar(int width, int height, int nativeC
 
 // Native magic-book keys 1..7 correspond to physical digits 4..0, not to
 // spell IDs or the order of inventory items. Slot 3 recalls the last spell.
+// A depleted binding is hidden only in gameplay; the inventory editor
+// retains its slot and the original key automatically reappears with stock.
+inline constexpr bool FunctionHudVisible(int binding, int availableAmount) {
+    return binding >= 0 && availableAmount > 0;
+}
 inline constexpr int NativeDigit(int slot) { return (slot + 1) % 10; }
 inline constexpr int NativeSpellKey(int slot) { return slot >= 3 && slot < HotbarSlots ? slot - 2 : 0; }
 

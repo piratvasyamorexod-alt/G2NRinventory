@@ -313,9 +313,10 @@ class HotbarPanel {
         int nativeCount = 0, functionCount = 0;
         for (int i = 0; i < HotbarSlots; ++i) {
             if (native[i].item && native[i].item->amount > 0) nativeIndices[nativeCount++] = i;
-            // Keep the key of a bound-but-depleted stack visible; only hide
-            // genuinely unassigned F-slots in the gameplay HUD.
-            if (bindings[i] >= 0) functionIndices[functionCount++] = i;
+            // Count includes available packed stock. Do not clear the
+            // binding: it reappears at its original key when stock returns.
+            if (InventoryLayout::FunctionHudVisible(bindings[i], stock[i].amount))
+                functionIndices[functionCount++] = i;
         }
         const auto layout = InventoryLayout::PlaceCompactHotbar(screen->psizex, screen->psizey, nativeCount, functionCount);
         if (!layout.cellSize) return;

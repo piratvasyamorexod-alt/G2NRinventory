@@ -273,6 +273,9 @@ int main() {
             assert(NativeDigit(i) == (i + 1) % 10);
             assert(NativeSpellKey(i) == (i < 3 ? 0 : i - 2));
         }
+        assert(!FunctionHudVisible(-1, 0) && !FunctionHudVisible(-1, 7));
+        assert(!FunctionHudVisible(100, 0) && !FunctionHudVisible(100, -1));
+        assert(FunctionHudVisible(100, 1) && FunctionHudVisible(100, 20));
         for (int n = 0; n <= 10; ++n) for (int f = 0; f <= 10; ++f) {
             const auto compact = PlaceCompactHotbar(viewport.width, viewport.height, n, f);
             if (n + f == 0) { assert(compact.cellSize == 0); continue; }
