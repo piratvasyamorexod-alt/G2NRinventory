@@ -1,3 +1,7 @@
+G2NRSprint 0.3.8 – natural sprint braking (asset-only)
+
+Ordinary and magic modes now have two native foot-phase stop transitions, T_RUNL_2_RUN/T_RUNR_2_RUN and their MAG variants. 26 frames @ 50fps, half-second total, 67.46cm travel. The existing 0.3.7 DLLs, sprints and landings remain byte-identical. Use build_brake_assets.py after generating brake.py and brake_right.py, then assemble_brake_vdf.py with exact approved 0.3.7 VDF. All native animation IDs are known (including base F540 right-side aliases). Live test pending.
+
 G2NRSprint 0.3.7 – ZModelProtoExtender compatibility
 
 0.3.6 caused a live crash on Y during zCModelPrototype::Load in ZModelProtoExtender. Remove the two newly named animations entirely: both approved V5 clips now override only the existing base T_FALLDN_2_RUNL ID, using one mode-specific overlay at a time. The previously working 0.3.5 LAND overlay and sprint assets remain byte-identical. No global insertion of new animation IDs. Native fall damage and stand landing retained. Both mode variants carry exactly the previously approved encoded V5 samples. Live game test required.
