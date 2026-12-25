@@ -6,7 +6,7 @@ $template = Join-Path $Workspace "union-plugin-template"
 $templateCommit = "42a8a0cb61a5390696cdbcfe1a918c9e1b25b6f8"
 $build = Join-Path $Workspace "compiled"
 $release = Join-Path $root "release"
-$pluginVersion = "0.1.1.0"
+$pluginVersion = "0.1.2.0"
 New-Item -ItemType Directory -Force -Path $Workspace, $release | Out-Null
 function Check($msg) { if ($LASTEXITCODE -ne 0) { throw "$msg (code $LASTEXITCODE)" } }
 if (!(Test-Path (Join-Path $template ".git"))) {
@@ -35,4 +35,4 @@ Check "C++ or VDF build failed"
 $vdf = Join-Path $build "vdf/G2NRKarinSubtitles.vdf"
 if (!(Test-Path $vdf)) { throw "VDF not found at $vdf" }
 Copy-Item $vdf (Join-Path $release "G2NRKarinSubtitles-code.vdf") -Force
-Write-Host "Code build succeeded; local packaging adds the separately supplied captions."
+Write-Host "Code build succeeded; local packaging patches the caption resource."

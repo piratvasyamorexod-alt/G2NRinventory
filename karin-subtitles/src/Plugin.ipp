@@ -74,6 +74,9 @@ int SongTime() {
 }
 struct Cue { int start=0,end=0; std::string first,second; };
 std::vector<Cue> cues; bool tried=false;
+struct CaptionResource { char text[4096]; char end[16]; };
+static volatile CaptionResource captionResource={"G2NR_KARIN_UNPATCHED_SLOT_012_v1","G2NR_SLOT_END"};
+static_assert(sizeof(CaptionResource)==4112,"caption resource layout changed");
 bool Number(const std::string& str,int& value) {
   if(str.empty() || str.size()>6 || str.find_first_not_of("0123456789")!=std::string::npos) return false;
   value=std::atoi(str.c_str());return true;
@@ -81,14 +84,17 @@ bool Number(const std::string& str,int& value) {
 bool ReadCues() {
   if(tried) return !cues.empty();
   tried=true;
-  zFILE_VDFS f(zSTRING("G2NR_KARIN_SUBS.TXT"));
-  f.Open(false);
-  if(!f.IsOpened()) return false;
-  long size=f.Size();
-  if(size<12 || size>16384) {f.Close();return false;}
-  std::string raw(static_cast<size_t>(size),'\0');
-  auto n=f.Read(raw.data(),size);f.Close();
-  if(n!=size || raw.find('\0')!=std::string::npos) return false;
+  // Embedded, fixed-size CP1251 caption resource, filled by the offline release packer.
+  // Never ask Gothic's current-directory-sensitive VFILE subsystem to open it.
+  std::string raw;
+  raw.reserve(sizeof(captionResource.text));
+  bool terminated=false;
+  for(size_t i=0;i<sizeof(captionResource.text);++i) {
+    char c=captionResource.text[i];
+    if(!c) {terminated=true;break;}
+    raw.push_back(c);
+  }
+  if(!terminated || raw.size()<12) return false;
   std::istringstream input(raw);std::string row;
   if(!std::getline(input,row) || row!="G2NRKARIN1") return false;
   std::vector<Cue> pending;
