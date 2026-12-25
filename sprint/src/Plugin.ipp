@@ -38,7 +38,7 @@ void Log(const char* line) {
         file.open(path,std::ios::app);
     }
     if (!file) { file.clear(); file.open("G2NRSprint.log",std::ios::app); }
-    if (file) file << "[G2NRSprint 0.3.7] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.9] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -438,15 +438,48 @@ bool FastSurfaceSwim(zCModel* model) {
         && !ActiveByName(model,"T_SWIM_2_SWIMF") && !ActiveByName(model,"T_WALKWL_2_SWIMF")
         && !ActiveByName(model,"T_SWIM_2_HANG");
 }
+// Only the hero's original forward wading cycle is accelerated. Water
+// depth/transition decisions remain entirely native; do not stack another
+// animation override (including the vanilla speed-potion waterwalk).
+bool FastWade(zCModel* model) {
+    if (!state.enabled || !player || model!=player->GetModel() || !Context()
+        || !Compatible(model) || !ForwardHeld()
+        || player->GetWeaponMode()!=NPC_WEAPON_NONE
+        || player->GetLeftHand() || player->GetRightHand()
+        || player->GetInteractMob() || player->interactItem) return false;
+    const auto* ai=player->GetAnictrl();
+    const int bs=player->GetBodyState();
+    if (!ai || ai->GetActionMode()!=ANI_ACTION_WATERWALK
+        || (ai->waterLevel!=1 && ai->waterLevel!=2) || (bs & BS_MOD_ACTIVE)
+        || OwnOverlay(*player) || ModelHasOwn(model)) return false;
+    const int id=model->GetAniIDFromAniName(zSTRING("S_WALKWL"));
+    if (id<0) return false;
+    auto* ani=model->GetAniFromAniID(id);
+    if (!ani || ani!=ProtoAni(model->modelProtoList[0],"S_WALKWL")
+        || !Eq(ani->aniName,"S_WALKWL") || ani->aniType!=zMDL_ANI_TYPE_NORMAL
+        || !model->IsAniActive(ani)) return false;
+    for (const char* transition : {
+        "T_WALK_2_WALKWL","T_WALKWL_2_WALK","T_WALKWR_2_WALK",
+        "T_WALKL_2_WALKWL","T_WALKWL_2_WALKL",
+        "T_RUNL_2_WALKWL","T_WALKWL_2_RUNL",
+        "T_SNEAKL_2_WALKWL","T_WALKWL_2_SNEAKL",
+        "T_SWIMF_2_WALKWL","T_WALKWL_2_SWIMF",
+        "T_WALKWSTRAFEL","T_WALKWSTRAFER","T_WALKWTURNL","T_WALKWTURNR",
+        "S_WALKWBL","S_WALKWBR"
+    }) if (ActiveByName(model,transition)) return false;
+    return true;
+}
 void __fastcall AdvanceAnis(zCModel*,void*);
 auto AdvanceAnisHook=Union::CreateHook(SIGNATURE_OF(&zCModel::AdvanceAnis),&AdvanceAnis,Union::HookType::Hook_Detours);
 void __fastcall AdvanceAnis(zCModel* model,void* edx) {
-    if (!model || !FastSurfaceSwim(model) || !std::isfinite(model->timeScale)
+    if (!model || !std::isfinite(model->timeScale)
         || model->timeScale<=0.f) { AdvanceAnisHook(model,edx); return; }
+    const float multiplier=FastSurfaceSwim(model)?1.4f:FastWade(model)?1.65f:1.f;
+    if (multiplier==1.f) { AdvanceAnisHook(model,edx); return; }
     // Model-local and scoped to the engine's animation update. No change
     // to other NPCs, saved state, scripted animation FPS or global timer.
     const float prior=model->timeScale;
-    model->timeScale=prior*1.4f;
+    model->timeScale=prior*multiplier;
     AdvanceAnisHook(model,edx);
     model->timeScale=prior;
 }

@@ -1,3 +1,7 @@
+G2NRSprint 0.3.9 – faster forward wading
+
+Y-enabled forward waterwalk S_WALKWL (unarmed) runs at 1.65x native cycle rate. Retains normal animation, no additional model overlay or animation IDs. Native potion/other S_WALKWL overrides, direction changes, transitions, swimming/diving, and disabled sprint are excluded. The existing surface swim multiplier remains 1.4x; all 0.3.8 animation assets are unchanged. Windows build required, live test pending.
+
 G2NRSprint 0.3.8 – natural sprint braking (asset-only)
 
 Ordinary and magic modes now have two native foot-phase stop transitions, T_RUNL_2_RUN/T_RUNR_2_RUN and their MAG variants. 26 frames @ 50fps, half-second total, 67.46cm travel. The existing 0.3.7 DLLs, sprints and landings remain byte-identical. Use build_brake_assets.py after generating brake.py and brake_right.py, then assemble_brake_vdf.py with exact approved 0.3.7 VDF. All native animation IDs are known (including base F540 right-side aliases). Live test pending.
