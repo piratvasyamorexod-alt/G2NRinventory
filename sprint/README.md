@@ -1,3 +1,7 @@
+G2NRSprint 0.3.7 – ZModelProtoExtender compatibility
+
+0.3.6 caused a live crash on Y during zCModelPrototype::Load in ZModelProtoExtender. Remove the two newly named animations entirely: both approved V5 clips now override only the existing base T_FALLDN_2_RUNL ID, using one mode-specific overlay at a time. The previously working 0.3.5 LAND overlay and sprint assets remain byte-identical. No global insertion of new animation IDs. Native fall damage and stand landing retained. Both mode variants carry exactly the previously approved encoded V5 samples. Live game test required.
+
 G2NRSprint 0.3.6 – moving non-damaging short fall
 
 Adds separate motion clips starting from the exact native S_FALLDN hold. When the game chooses T_FALLDN_2_STAND, the player is sprinting and forward is held, the hook substitutes the moving clip before calling the original LandAndStartAni. Without forward, or in damage/acrobatics/water/unsupported graphs, the original is used. Native damage/physics and ordinary jump unchanged. The new clip runs 0.96 s and accelerates from a short asymmetric ground absorption into the existing sprint. Live game test required.

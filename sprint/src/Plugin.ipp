@@ -15,7 +15,9 @@ constexpr unsigned long HumanChecksum=0xc63488c2UL;
 constexpr char Overlay[]="G2NR_SPRINT.MDS";
 constexpr char LandOverlay[]="G2NR_SPRINT_LAND.MDS";
 constexpr char AcroLandOverlay[]="G2NR_SPRINT_ALAND.MDS";
-bool landOverlayFailed=false;
+constexpr char FallOverlay[]="G2NR_SPRINT_FALL.MDS";
+constexpr char MagFallOverlay[]="G2NR_SPRINT_MFALL.MDS";
+bool landOverlayFailed=false, fallOverlayFailed=false;
 std::uintptr_t lastLandSignature=0;
 G2NRSprint::State state;
 bool changingWorld=false, shuttingDown=false;
@@ -36,7 +38,7 @@ void Log(const char* line) {
         file.open(path,std::ios::app);
     }
     if (!file) { file.clear(); file.open("G2NRSprint.log",std::ios::app); }
-    if (file) file << "[G2NRSprint 0.3.6] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.7] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -72,7 +74,8 @@ bool NamedPrototype(const zCModelPrototype* proto,const char* name) {
     return proto && (PrototypeName(proto->modelProtoName,name) || PrototypeName(proto->modelProtoFileName,name));
 }
 bool LandingPrototype(const zCModelPrototype* proto) {
-    return NamedPrototype(proto,"G2NR_SPRINT_LAND") || NamedPrototype(proto,"G2NR_SPRINT_ALAND");
+    return NamedPrototype(proto,"G2NR_SPRINT_LAND") || NamedPrototype(proto,"G2NR_SPRINT_ALAND")
+        || NamedPrototype(proto,"G2NR_SPRINT_FALL") || NamedPrototype(proto,"G2NR_SPRINT_MFALL");
 }
 bool HasLandingModel(zCModel* model,const char* name) {
     if (!model) return false;
@@ -82,11 +85,23 @@ bool HasLandingModel(zCModel* model,const char* name) {
 }
 bool ActiveByName(zCModel*,const char*);
 bool LandingActive(zCModel* model) {
-    return model && (HasLandingModel(model,"G2NR_SPRINT_LAND") || HasLandingModel(model,"G2NR_SPRINT_ALAND"))
-        && (ActiveByName(model,"T_JUMP_2_RUNL") || ActiveByName(model,"T_JUMP_2_MAGRUNL")
-            || ActiveByName(model,"T_G2NR_FALL_2_RUNL") || ActiveByName(model,"T_G2NR_FALL_2_MAGRUNL"));
+    if (!model) return false;
+    if ((HasLandingModel(model,"G2NR_SPRINT_LAND") || HasLandingModel(model,"G2NR_SPRINT_ALAND"))
+        && (ActiveByName(model,"T_JUMP_2_RUNL") || ActiveByName(model,"T_JUMP_2_MAGRUNL"))) return true;
+    return (HasLandingModel(model,"G2NR_SPRINT_FALL") || HasLandingModel(model,"G2NR_SPRINT_MFALL"))
+        && ActiveByName(model,"T_FALLDN_2_RUNL");
+}
+void RemoveFall() {
+    if (!player || !player->GetHomeWorld()) return;
+    auto* model=player->GetModel();
+    if (HasOverlay(*player,FallOverlay) || HasLandingModel(model,"G2NR_SPRINT_FALL"))
+        player->RemoveOverlay(zSTRING(FallOverlay));
+    model=player->GetModel();
+    if (HasOverlay(*player,MagFallOverlay) || HasLandingModel(model,"G2NR_SPRINT_MFALL"))
+        player->RemoveOverlay(zSTRING(MagFallOverlay));
 }
 void RemoveLanding() {
+    RemoveFall();
     lastLandSignature=0;
     if (!player || !player->GetHomeWorld()) return;
     auto* model=player->GetModel();
@@ -143,8 +158,7 @@ LandVariant DetectLandingVariant(zCModel* model) {
             const auto* ani=proto->protoAnis[j];
             if (ani && (Eq(ani->aniName,"S_JUMP") || Eq(ani->aniName,"S_FALLDN")
                 || Eq(ani->aniName,"T_JUMP_2_RUNL") || Eq(ani->aniName,"T_JUMP_2_MAGRUNL")
-                || Eq(ani->aniName,"T_FALLDN_2_RUNL") || Eq(ani->aniName,"T_FALLDN_2_STAND")
-                || Eq(ani->aniName,"T_G2NR_FALL_2_RUNL") || Eq(ani->aniName,"T_G2NR_FALL_2_MAGRUNL"))) return LandVariant::None;
+                || Eq(ani->aniName,"T_FALLDN_2_RUNL") || Eq(ani->aniName,"T_FALLDN_2_STAND"))) return LandVariant::None;
         }
     }
     for (const char* name : {"T_JUMP_2_RUNL","T_JUMP_2_MAGRUNL","T_FALLDN_2_RUNL"}) {
@@ -174,6 +188,34 @@ void SyncLanding(zCModel* model) {
     if (!HasOverlay(*player,mds) || !HasLandingModel(player->GetModel(),name)) {
         RemoveLanding(); landOverlayFailed=true; Log("landing overlay unavailable; native landing retained");
     } else { lastLandSignature=LandSignature(player->GetModel()); Log(variant==LandVariant::Normal?"normal landing overlay applied":"acrobatic landing overlay applied"); }
+}
+// Only override existing native T_FALLDN_2_RUNL. ZModelProtoExtender
+// takes a different (global array insertion) branch for new animation IDs;
+// avoid that completely, and keep the already tested LAND overlay unchanged.
+// A single mode-specific fall overlay is active at a time; the mode may
+// change only on safe ground, never during a running landing or in flight.
+void SyncFall(zCModel* model) {
+    if (!player || !model || LandingActive(model)) return;
+    if (fallOverlayFailed || landOverlayFailed || !HasLandingModel(model,"G2NR_SPRINT_LAND")) { RemoveFall(); return; }
+    const bool mag=player->GetWeaponMode()==NPC_WEAPON_MAG;
+    const char* desired=mag?MagFallOverlay:FallOverlay;
+    const char* desiredName=mag?"G2NR_SPRINT_MFALL":"G2NR_SPRINT_FALL";
+    const char* other=mag?FallOverlay:MagFallOverlay;
+    const char* otherName=mag?"G2NR_SPRINT_FALL":"G2NR_SPRINT_MFALL";
+    if (HasOverlay(*player,desired) && HasLandingModel(model,desiredName)
+        && !HasOverlay(*player,other) && !HasLandingModel(model,otherName)) return;
+    if (DetectLandingVariant(model)!=LandVariant::Normal) { RemoveFall(); return; }
+    RemoveFall();
+    model=player->GetModel();
+    if (!model || HasOverlay(*player,other) || HasLandingModel(model,otherName)
+        || HasOverlay(*player,desired) || HasLandingModel(model,desiredName)) {
+        fallOverlayFailed=true;Log("fall overlay removal failed; native fallback");return;
+    }
+    player->ApplyOverlay(zSTRING(desired));
+    model=player->GetModel();
+    if (!HasOverlay(*player,desired) || !HasLandingModel(model,desiredName)) {
+        RemoveFall();fallOverlayFailed=true;Log("fall overlay unavailable; native fallback");
+    } else Log(mag?"native-ID fall overlay applied (magic)":"native-ID fall overlay applied (normal)");
 }
 bool Compatible(zCModel* model) {
     if (!model || model->modelProtoList.GetNumInList()<1) return false;
@@ -243,7 +285,7 @@ void RemoveWhenGrounded() {
 }
 void Reset() {
     previousLanding=false; previousLandingBody=-1;
-    Remove(); state.reset(); knownHero=nullptr; knownWorld=nullptr; loggedUnsupported=false; landOverlayFailed=false;
+    Remove(); state.reset(); knownHero=nullptr; knownWorld=nullptr; loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
 }
 void TraceLanding() {
     // Use the same validated animation-ID lookup already used for lifetime
@@ -263,7 +305,7 @@ void TraceLanding() {
 void Tick() {
     if (shuttingDown || changingWorld || !ogame || !player || !player->GetHomeWorld()) return;
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
-        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false;
+        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
         previousLanding=false; previousLandingBody=-1;
         Remove();
     }
@@ -278,14 +320,14 @@ void Tick() {
         return;
     }
     if (ConflictingRunOverlay(model)) { Remove(); return; }
-    if (OwnOverlay(*player) && ModelHasOwn(model)) { SyncLanding(model); return; }
+    if (OwnOverlay(*player) && ModelHasOwn(model)) { SyncLanding(model); SyncFall(player->GetModel()); return; }
     RemoveLanding();
     if (OwnOverlay(*player)) player->RemoveOverlay(zSTRING(Overlay));
     player->ApplyOverlay(zSTRING(Overlay));
     if (!OwnOverlay(*player) || !ModelHasOwn(player->GetModel())) {
         state.enabled=false;
         Remove(); Log("overlay application failed; sprint disabled");
-    } else { Log("overlay applied"); SyncLanding(player->GetModel()); }
+    } else { Log("overlay applied"); SyncLanding(player->GetModel()); SyncFall(player->GetModel()); }
 }
 int __fastcall HandleY(oCGame*,void*,int);
 auto KeyHook=Union::CreateHook(SIGNATURE_OF(&oCGame::HandleEvent),&HandleY,Union::HookType::Hook_Detours);
@@ -294,7 +336,7 @@ int __fastcall HandleY(oCGame* game,void* edx,int key) {
         || ((GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_CONTROL))&0x8000))
         return KeyHook(game,edx,key);
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
-        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false;
+        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
     }
     if (state.press()) {
         Log(state.enabled?"Y: sprint enabled":"Y: sprint disabled");
@@ -340,12 +382,23 @@ zCModelAni* MovingFall(zCAIPlayer* ai,zCModelAni* native) {
     // original stand landing. Acrobatic / damaging FALLEN paths are native.
     if (DetectLandingVariant(model)!=LandVariant::Normal || ConflictingRunOverlay(model)
         || ProtoAni(model->modelProtoList[0],"T_FALLDN_2_STAND")!=native) return native;
-    const char* name=mode==NPC_WEAPON_MAG?"T_G2NR_FALL_2_MAGRUNL":"T_G2NR_FALL_2_RUNL";
-    const char* next=mode==NPC_WEAPON_MAG?"S_MAGRUNL":"S_RUNL";
+    const bool mag=mode==NPC_WEAPON_MAG;
+    const char* expectedOverlay=mag?MagFallOverlay:FallOverlay;
+    const char* expectedProto=mag?"G2NR_SPRINT_MFALL":"G2NR_SPRINT_FALL";
+    const char* otherProto=mag?"G2NR_SPRINT_FALL":"G2NR_SPRINT_MFALL";
+    if (fallOverlayFailed || !HasOverlay(*player,expectedOverlay) || !HasLandingModel(model,expectedProto)
+        || HasLandingModel(model,otherProto)) return native;
+    const char* name="T_FALLDN_2_RUNL";
+    const char* next=mag?"S_MAGRUNL":"S_RUNL";
     const int id=model->GetAniIDFromAniName(zSTRING(name));
     if (id<0) return native;
     auto* replacement=model->GetAniFromAniID(id);
-    if (!replacement || !Eq(replacement->aniName,name) || !Eq(replacement->nextAniName,next)
+    bool ownsReplacement=false;
+    for (int i=1;i<model->modelProtoList.GetNumInList();++i) {
+        auto* proto=model->modelProtoList[i];
+        if (NamedPrototype(proto,expectedProto) && ProtoAni(proto,name)==replacement) ownsReplacement=true;
+    }
+    if (!ownsReplacement || !replacement || !Eq(replacement->aniName,name) || !Eq(replacement->nextAniName,next)
         || replacement->aniType!=zMDL_ANI_TYPE_NORMAL || replacement->numFrames!=49
         || std::fabs(replacement->fpsRate-50.f)>.01f) return native;
     Log(mode==NPC_WEAPON_MAG?"moving fall landing (magic)":"moving fall landing (normal)");
