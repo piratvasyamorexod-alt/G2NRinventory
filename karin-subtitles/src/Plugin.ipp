@@ -167,9 +167,9 @@ void Draw(oCGame* game) {
   const int sw=screen->psizex,sh=screen->psizey;
   const int fh=font->GetFontY();if(fh<=0||fh>sh/6)return;
   const int line=fh+4;
-  const int maxText=std::max(font->GetFontX(zSTRING(cue->first.c_str())),font->GetFontX(zSTRING(cue->second.c_str())));
-  const int w=std::min(sw-24,std::max(600,maxText+56));
-  const int h=std::min(sh-30,std::max(fh*6+fh/4,line*3+30));
+  const int maxText=(std::max)(font->GetFontX(zSTRING(cue->first.c_str())),font->GetFontX(zSTRING(cue->second.c_str())));
+  const int w=(std::min)(sw-24,(std::max)(600,maxText+56));
+  const int h=(std::min)(sh-30,(std::max)(fh*6+fh/4,line*3+30));
   const int x=(sw-w)/2,y=20;
   if(!frameView)frameView=new zCView(0,0,8192,8192);
   auto& frame=*frameView;
