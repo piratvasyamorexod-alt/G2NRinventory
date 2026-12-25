@@ -36,7 +36,7 @@ void Log(const char* line) {
         file.open(path,std::ios::app);
     }
     if (!file) { file.clear(); file.open("G2NRSprint.log",std::ios::app); }
-    if (file) file << "[G2NRSprint 0.3.5] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.3.6] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -84,7 +84,7 @@ bool ActiveByName(zCModel*,const char*);
 bool LandingActive(zCModel* model) {
     return model && (HasLandingModel(model,"G2NR_SPRINT_LAND") || HasLandingModel(model,"G2NR_SPRINT_ALAND"))
         && (ActiveByName(model,"T_JUMP_2_RUNL") || ActiveByName(model,"T_JUMP_2_MAGRUNL")
-           );
+            || ActiveByName(model,"T_G2NR_FALL_2_RUNL") || ActiveByName(model,"T_G2NR_FALL_2_MAGRUNL"));
 }
 void RemoveLanding() {
     lastLandSignature=0;
@@ -143,7 +143,8 @@ LandVariant DetectLandingVariant(zCModel* model) {
             const auto* ani=proto->protoAnis[j];
             if (ani && (Eq(ani->aniName,"S_JUMP") || Eq(ani->aniName,"S_FALLDN")
                 || Eq(ani->aniName,"T_JUMP_2_RUNL") || Eq(ani->aniName,"T_JUMP_2_MAGRUNL")
-                || Eq(ani->aniName,"T_FALLDN_2_RUNL"))) return LandVariant::None;
+                || Eq(ani->aniName,"T_FALLDN_2_RUNL") || Eq(ani->aniName,"T_FALLDN_2_STAND")
+                || Eq(ani->aniName,"T_G2NR_FALL_2_RUNL") || Eq(ani->aniName,"T_G2NR_FALL_2_MAGRUNL"))) return LandVariant::None;
         }
     }
     for (const char* name : {"T_JUMP_2_RUNL","T_JUMP_2_MAGRUNL","T_FALLDN_2_RUNL"}) {
@@ -308,6 +309,64 @@ bool ActiveByName(zCModel* model,const char* name) {
     if (id<0) return false;
     auto* ani=model->GetAniFromAniID(id);
     return ani && Eq(ani->aniName,name) && model->IsAniActive(ani);
+}
+// The native short-fall landing is selected by oCAniCtrl_Human and passed
+// into zCAIPlayer::LandAndStartAni(zCModelAni*) at 0x00511BC0. The native
+// caller looks up T_FALLDN_2_STAND (0x006B5B12 etc.) and then asks for the
+// original active ID to set its next animation. A distinct named clip
+// already has its own next animation; the caller's absent-original-ID
+// check returns normally. Native LandAndStartAni still performs physics.
+bool ForwardHeld() {
+    if (!zinput) return false;
+    zCArray<unsigned short> bindings;
+    zinput->GetBinding(zLOGICKEY_UP,bindings);
+    for (int i=0;i<bindings.GetNumInList();++i) {
+        if (bindings[i] && zinput->KeyPressed(bindings[i])) return true;
+    }
+    return false;
+}
+zCModelAni* MovingFall(zCAIPlayer* ai,zCModelAni* native) {
+    if (!state.enabled || state.saving || !native || !Eq(native->aniName,"T_FALLDN_2_STAND")
+        || !player || ai!=player->GetAnictrl() || ai->vob!=player || !Context() || !ForwardHeld()
+        || player->GetInteractMob() || player->interactItem || ai->waterLevel!=0) return native;
+    auto* model=player->GetModel();
+    const int mode=player->GetWeaponMode();
+    if (!model || ai->model!=model || !Compatible(model) || !OwnOverlay(*player)
+        || !ModelHasOwn(model) || !HasLandingModel(model,"G2NR_SPRINT_LAND")
+        || (mode!=NPC_WEAPON_NONE && mode!=NPC_WEAPON_MAG)
+        || (mode==NPC_WEAPON_NONE && (player->GetLeftHand() || player->GetRightHand()))
+        || (player->GetBodyState() & BS_MOD_ACTIVE) || !ActiveByName(model,"S_FALLDN")) return native;
+    // Remain conservative if another mod has changed this graph or the
+    // original stand landing. Acrobatic / damaging FALLEN paths are native.
+    if (DetectLandingVariant(model)!=LandVariant::Normal || ConflictingRunOverlay(model)
+        || ProtoAni(model->modelProtoList[0],"T_FALLDN_2_STAND")!=native) return native;
+    const char* name=mode==NPC_WEAPON_MAG?"T_G2NR_FALL_2_MAGRUNL":"T_G2NR_FALL_2_RUNL";
+    const char* next=mode==NPC_WEAPON_MAG?"S_MAGRUNL":"S_RUNL";
+    const int id=model->GetAniIDFromAniName(zSTRING(name));
+    if (id<0) return native;
+    auto* replacement=model->GetAniFromAniID(id);
+    if (!replacement || !Eq(replacement->aniName,name) || !Eq(replacement->nextAniName,next)
+        || replacement->aniType!=zMDL_ANI_TYPE_NORMAL || replacement->numFrames!=49
+        || std::fabs(replacement->fpsRate-50.f)>.01f || replacement->flagFly) return native;
+    Log(mode==NPC_WEAPON_MAG?"moving fall landing (magic)":"moving fall landing (normal)");
+    return replacement;
+}
+void __fastcall LandAndStart(zCAIPlayer*,void*,zCModelAni*);
+auto FallLandingHook=Union::CreateHook(SIGNATURE_OF(static_cast<void(zCAIPlayer::*)(zCModelAni*)>(&zCAIPlayer::LandAndStartAni)),
+    &LandAndStart,Union::HookType::Hook_Detours);
+void __fastcall LandAndStart(zCAIPlayer* ai,void* edx,zCModelAni* native) {
+    auto* selected=ai?MovingFall(ai,native):native;
+    if (selected==native && native && ai && player && ai==player->GetAnictrl()
+        && state.enabled && Eq(native->aniName,"T_FALLDN_2_STAND")) {
+        char msg[160]{};
+        auto* model=player->GetModel();
+        std::snprintf(msg,sizeof(msg),"native short fall: forward=%d fallHold=%d overlay=%d body=%d water=%d",
+            ForwardHeld()?1:0,model&&ActiveByName(model,"S_FALLDN")?1:0,
+            model&&HasLandingModel(model,"G2NR_SPRINT_LAND")?1:0,
+            player->GetBodyState() & BS_ONLY_STATE,ai->waterLevel);
+        Log(msg);
+    }
+    FallLandingHook(ai,edx,selected);
 }
 bool FastSurfaceSwim(zCModel* model) {
     if (!state.enabled || !player || model!=player->GetModel() || !Context()

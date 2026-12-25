@@ -1,3 +1,7 @@
+G2NRSprint 0.3.6 – moving non-damaging short fall
+
+Adds separate motion clips starting from the exact native S_FALLDN hold. When the game chooses T_FALLDN_2_STAND, the player is sprinting and forward is held, the hook substitutes the moving clip before calling the original LandAndStartAni. Without forward, or in damage/acrobatics/water/unsupported graphs, the original is used. Native damage/physics and ordinary jump unchanged. The new clip runs 0.96 s and accelerates from a short asymmetric ground absorption into the existing sprint. Live game test required.
+
 G2NRSprint 0.3.5 – landing runtime correction
 
 Standard and readied magic: two real grounded steps using CMU capture 127_25 and an upper-body balance trace from 104_13. The exact native S_JUMP hold pose is preserved at entry; output matches the existing sprint phase and ~520 cm/s at exit. First foot locked during impact, second foot locked during the catching step; stable knee plane fades in over 80 ms, smooth hip height and lateral weight shift, both RUN contact events. Native standing land, high/short fall, acrobatic overlays, water/dive, takeoff and damage logic are left intact. Windows CI validates code, actual GothicStarter playtest still required. Final transition 0.80 s; two supports followed by 0.16 s of flight before the next running contact.
