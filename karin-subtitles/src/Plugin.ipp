@@ -132,7 +132,7 @@ void DrawLine(zCView& view,const std::string& s,int y) {
 void Draw(oCGame* game) {
   if(game!=ogame||!player||!screen||!zrenderer||!parser||game->inLoadSaveGame||
      game->loadNextLevel||game->IsOnPause()||zCMenu::GetActive()||
-     !game->GetShowPlayerStatus()||!oCNpc::isEnabledTalkBoxAmbient||
+     !game->GetShowPlayerStatus()||
      !parser->GetSymbol("KARIN_CONCERT_61")||!parser->GetSymbol("PLAY_LUTE_KARIN_CHECK")||
      screen->psizex<480||screen->psizey<360) return;
   const int ms=SongTime();if(ms<0 || !ReadCues()) return;
