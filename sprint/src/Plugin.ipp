@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <initializer_list>
 #include <fstream>
+#include <filesystem>
+#include <cstdio>
 #include <utility>
 #include <string_view>
 namespace GOTHIC_NAMESPACE {
@@ -20,10 +22,21 @@ bool changingWorld=false, shuttingDown=false;
 oCNpc* knownHero=nullptr;
 zCWorld* knownWorld=nullptr;
 bool loggedUnsupported=false;
+bool previousLanding=false;
+int previousLandingBody=-1;
 
 void Log(const char* line) {
-    std::ofstream file("G2NRSprint.log", std::ios::app);
-    if (file) file << "[G2NRSprint 0.3.4] " << line << '\n';
+    // GothicStarter may launch the game with the installation root as CWD.
+    // Prefer the actual executable's directory rather than the CWD.
+    wchar_t exe[32768]{};
+    const DWORD n=GetModuleFileNameW(nullptr,exe,static_cast<DWORD>(sizeof(exe)/sizeof(exe[0])));
+    std::ofstream file;
+    if (n>0 && n<sizeof(exe)/sizeof(exe[0])) {
+        const auto path=std::filesystem::path(exe).parent_path()/L"G2NRSprint.log";
+        file.open(path,std::ios::app);
+    }
+    if (!file) { file.clear(); file.open("G2NRSprint.log",std::ios::app); }
+    if (file) file << "[G2NRSprint 0.3.5] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -228,14 +241,32 @@ void RemoveWhenGrounded() {
     Remove();
 }
 void Reset() {
+    previousLanding=false; previousLandingBody=-1;
     Remove(); state.reset(); knownHero=nullptr; knownWorld=nullptr; loggedUnsupported=false; landOverlayFailed=false;
+}
+void TraceLanding() {
+    // Use the same validated animation-ID lookup already used for lifetime
+    // management. Only log transitions, never enumerate raw active channels.
+    if (!player || !player->GetHomeWorld()) return;
+    auto* model=player->GetModel();
+    const bool active=LandingActive(model);
+    const int body=player->GetBodyState() & BS_ONLY_STATE;
+    if (active!=previousLanding || (active && body!=previousLandingBody)) {
+        char msg[128]{};
+        const auto* ai=player->GetAnictrl();
+        std::snprintf(msg,sizeof(msg),"landing %s: body=%d aboveFloor=%.1f",active?"active":"ended",body,ai?static_cast<double>(ai->aboveFloor):-1.0);
+        Log(msg);
+    }
+    previousLanding=active; previousLandingBody=active?body:-1;
 }
 void Tick() {
     if (shuttingDown || changingWorld || !ogame || !player || !player->GetHomeWorld()) return;
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
         state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false;
+        previousLanding=false; previousLandingBody=-1;
         Remove();
     }
+    TraceLanding();
     const bool down=(GetAsyncKeyState('Y') & 0x8000)!=0 || (zinput && zinput->KeyPressed(KEY_Y));
     state.release(down);
     if (!state.enabled || state.saving || !MovementSafe()) { RemoveWhenGrounded(); return; }

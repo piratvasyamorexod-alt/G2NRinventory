@@ -9,4 +9,4 @@ for where in (root/'sprint-overlay-v10',root/'mocap_assets'):
  for f in where.iterdir():
   p=('_WORK','DATA','ANIMS','_COMPILED',f.name.upper());assert p not in files;files[p]=(f.read_bytes(),32)
 assert len(files)==14
-out=Path(sys.argv[2]);write_vdf(out,sig,ts,files);b=out.read_bytes();out.write_bytes(b'G2NRSprint 0.3.4 | Y toggle | Gothic II Union'.ljust(256,b'\x1a')+b[256:]);assert read_vdf(out)[2]==files
+out=Path(sys.argv[2]);write_vdf(out,sig,ts,files);b=out.read_bytes();out.write_bytes(b'G2NRSprint 0.3.5 | Y toggle | Gothic II Union'.ljust(256,b'\x1a')+b[256:]);assert read_vdf(out)[2]==files
