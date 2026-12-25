@@ -347,7 +347,7 @@ zCModelAni* MovingFall(zCAIPlayer* ai,zCModelAni* native) {
     auto* replacement=model->GetAniFromAniID(id);
     if (!replacement || !Eq(replacement->aniName,name) || !Eq(replacement->nextAniName,next)
         || replacement->aniType!=zMDL_ANI_TYPE_NORMAL || replacement->numFrames!=49
-        || std::fabs(replacement->fpsRate-50.f)>.01f || replacement->flagFly) return native;
+        || std::fabs(replacement->fpsRate-50.f)>.01f) return native;
     Log(mode==NPC_WEAPON_MAG?"moving fall landing (magic)":"moving fall landing (normal)");
     return replacement;
 }

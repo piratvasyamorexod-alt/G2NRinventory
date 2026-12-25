@@ -10,7 +10,7 @@ for mode in ('','MAG'):
  seq=np.load(root/f'highfall_{mode or "BASE"}.npz')['land'];an=f'T_G2NR_FALL_2_{mode}RUNL';next_=f'S_{mode}RUNL';tmp=root/f'{an}.MAN';pack(an,next_,seq,tmp);dest=assets/f'G2NR_SPRINT_LAND-{an}.MAN';fix_man(tmp,dest);tmp.unlink()
  buf+=chunk(0xf520,ln(an)+struct.pack('<I',1)+ln(next_)+struct.pack('<2f',.05,.12)+ln('M.')+ln('G2NR_SPRINT_LAND.ASC')+ln('F')+struct.pack('<II3f',0,len(seq)-1,50.,0.,1.))
  buf+=chunk(0xf5a0,struct.pack('<I',2))
- for frame in (3,29):buf+=chunk(0xf5a2,struct.pack('<I',frame)+ln('RUN')+struct.pack('<2f',1000.,1.))
+ for frame in (3,16):buf+=chunk(0xf5a2,struct.pack('<I',frame)+ln('RUN')+struct.pack('<2f',1000.,1.))
  buf+=chunk(0xf5af,b'')
  a,decoded=decode(dest);assert a['frames']==49 and a['fps']==50 and a['next']==next_
  incoming=normalize(decode(src/'HUMANS-S_FALLDN.MAN')[1][0]);run=decode(old/f'G2NR_SPRINT-S_{mode}RUNL.MAN')[1];assert np.max(np.abs(decoded[0]-incoming))<.021;assert np.max(np.abs(decoded[-1,1:]-run[0,1:]))<.021
