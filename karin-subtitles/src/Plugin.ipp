@@ -1,0 +1,158 @@
+#pragma once
+#include <windows.h>
+#include <cstdint>
+#include <cmath>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <sstream>
+
+namespace GOTHIC_NAMESPACE {
+namespace {
+// Archolos 2.0.1 uses KmLib's BASS music channel, rather than AI_Output
+// for Karin. Read the actual music position. Never alter the sound,
+// enqueue speech messages, or touch the NPC's state/routine.
+constexpr double TrackSeconds = 169.090958;
+constexpr DWORD KmTimestamp = 0x6B2474DB;
+constexpr DWORD KmImageSize = 0x21000;
+constexpr DWORD CurrentStreamRva = 0x19B90;
+using GetLength = uint64_t(WINAPI*)(DWORD,DWORD);
+using GetPosition = uint64_t(WINAPI*)(DWORD,DWORD);
+using ToSeconds = double(WINAPI*)(DWORD,uint64_t);
+using IsActive = DWORD(WINAPI*)(DWORD);
+using GetAttribute = BOOL(WINAPI*)(DWORD,DWORD,float*);
+HMODULE km = nullptr, bass = nullptr;
+const DWORD* stream = nullptr;
+GetLength getLength = nullptr; GetPosition getPosition = nullptr;
+ToSeconds toSeconds = nullptr; IsActive isActive = nullptr;
+GetAttribute getAttribute = nullptr;
+
+bool BindMusic() {
+  auto k=GetModuleHandleA("KmLib.dll"), b=GetModuleHandleA("bass.dll");
+  if (!k || !b) return false;
+  if (k==km && b==bass) return stream && getLength && getPosition && toSeconds && isActive && getAttribute;
+  km=k; bass=b; stream=nullptr;
+  const auto* base=reinterpret_cast<const unsigned char*>(k);
+  const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+  if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<64 || dos->e_lfanew>4096) return false;
+  const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+  if(nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_I386 ||
+     nt->FileHeader.TimeDateStamp!=KmTimestamp || nt->OptionalHeader.SizeOfImage!=KmImageSize) return false;
+  // Validate both exact native stores of the BASS handle, including their
+  // relocated operands. No hardcoded absolute address or write to KmLib.
+  const DWORD expected=static_cast<DWORD>(reinterpret_cast<uintptr_t>(base+CurrentStreamRva));
+  DWORD a=0,c=0; std::memcpy(&a,base+0x3f22,4);std::memcpy(&c,base+0x3ba3,4);
+  if(base[0x3f21]!=0xa3 || base[0x3ba2]!=0xa3 || a!=expected || c!=expected ||
+     base[0x3f1b]!=0xff || base[0x3f1c]!=0x15 || base[0x3b98]!=0xff || base[0x3b99]!=0x15) return false;
+  getLength=reinterpret_cast<GetLength>(GetProcAddress(b,"BASS_ChannelGetLength"));
+  getPosition=reinterpret_cast<GetPosition>(GetProcAddress(b,"BASS_ChannelGetPosition"));
+  toSeconds=reinterpret_cast<ToSeconds>(GetProcAddress(b,"BASS_ChannelBytes2Seconds"));
+  isActive=reinterpret_cast<IsActive>(GetProcAddress(b,"BASS_ChannelIsActive"));
+  getAttribute=reinterpret_cast<GetAttribute>(GetProcAddress(b,"BASS_ChannelGetAttribute"));
+  stream=reinterpret_cast<const DWORD*>(base+CurrentStreamRva);
+  return getLength && getPosition && toSeconds && isActive && getAttribute;
+}
+int SongTime() {
+  if(!BindMusic()) return -1;
+  const DWORD ch=*stream;
+  if(!ch || isActive(ch)!=1) return -1; // BASS_ACTIVE_PLAYING
+  const auto len=getLength(ch,0);
+  if(len==UINT64_MAX) return -1;
+  const double seconds=toSeconds(ch,len);
+  // 61.OGA is the only resource of this decoded duration in the supplied
+  // Archolos KM_Music archive. Fail closed on any other music theme.
+  if(!std::isfinite(seconds) || std::abs(seconds-TrackSeconds)>0.08) return -1;
+  float volume=0.f;
+  if(!getAttribute(ch,2,&volume) || !std::isfinite(volume) || volume<.012f) return -1;
+  const auto pos=getPosition(ch,0);
+  if(pos==UINT64_MAX || pos>len || ch!=*stream) return -1;
+  const auto time=toSeconds(ch,pos);
+  if(!std::isfinite(time) || time<0 || time>TrackSeconds+.08) return -1;
+  return static_cast<int>(time*1000.0);
+}
+struct Cue { int start=0,end=0; std::string first,second; };
+std::vector<Cue> cues; bool tried=false;
+bool Number(const std::string& str,int& value) {
+  if(str.empty() || str.size()>6 || str.find_first_not_of("0123456789")!=std::string::npos) return false;
+  value=std::atoi(str.c_str());return true;
+}
+bool ReadCues() {
+  if(tried) return !cues.empty();
+  tried=true;
+  zFILE_VDFS f(zSTRING("G2NR_KARIN_SUBS.TXT"));
+  f.Open(false);
+  if(!f.IsOpened()) return false;
+  long size=f.Size();
+  if(size<12 || size>16384) {f.Close();return false;}
+  std::string raw(static_cast<size_t>(size),'\0');
+  auto n=f.Read(raw.data(),size);f.Close();
+  if(n!=size || raw.find('\0')!=std::string::npos) return false;
+  std::istringstream input(raw);std::string row;
+  if(!std::getline(input,row) || row!="G2NRKARIN1") return false;
+  std::vector<Cue> pending;
+  int previousEnd=0;
+  while(std::getline(input,row)) {
+    if(row.empty())continue;
+    auto a=row.find('\t'),b=row.find('\t',a==std::string::npos?0:a+1);
+    if(a==std::string::npos||b==std::string::npos) return false;
+    Cue c;
+    if(!Number(row.substr(0,a),c.start)||!Number(row.substr(a+1,b-a-1),c.end) ||
+       c.start<previousEnd||c.end<=c.start||c.end>169091) return false;
+    auto text=row.substr(b+1);auto div=text.find('|');
+    c.first=text.substr(0,div);
+    if(div!=std::string::npos)c.second=text.substr(div+1);
+    if(c.first.empty()||c.first.size()>105||c.second.size()>105||c.second.find('|')!=std::string::npos) return false;
+    previousEnd=c.end;pending.push_back(c);
+    if(pending.size()>128)return false;
+  }
+  cues.swap(pending);return !cues.empty();
+}
+const Cue* At(int ms) {
+  for(const auto& cue:cues) {
+    if(ms<cue.start)return nullptr;
+    if(ms<cue.end)return &cue;
+  }
+  return nullptr;
+}
+zCView* captionView=nullptr; // bounded process lifetime, not attached to any screen.
+void DrawLine(zCView& view,const std::string& s,int y) {
+  if(s.empty())return;
+  zSTRING str(s.c_str());
+  int w=view.GetFont()->GetFontX(str);
+  if(w<=0||w>screen->psizex-16)return;
+  int x=(screen->psizex-w)/2;
+  zCOLOR white,shadow;white.dword=0xffffffffu;shadow.dword=0xff0a0907u;
+  // Native Gothic text primitives and native game-text font, isolated view
+  // so concurrent talk boxes are not cleared or overwritten.
+  view.CreateText(view.anx(x+1),view.any(y+1),str,0,shadow,FALSE,TRUE);
+  view.CreateText(view.anx(x),view.any(y),str,0,white,FALSE,TRUE);
+}
+void Draw(oCGame* game) {
+  if(game!=ogame||!player||!screen||!zrenderer||!parser||game->inLoadSaveGame||
+     game->loadNextLevel||game->IsOnPause()||zCMenu::GetActive()||
+     !game->GetShowPlayerStatus()||!oCNpc::isEnabledTalkBoxAmbient||
+     !parser->GetSymbol("KARIN_CONCERT_61")||!parser->GetSymbol("PLAY_LUTE_KARIN_CHECK")||
+     screen->psizex<480||screen->psizey<360) return;
+  const int ms=SongTime();if(ms<0 || !ReadCues()) return;
+  const auto* cue=At(ms);if(!cue)return;
+  auto* gameText=game->GetTextView();
+  auto* font=gameText?gameText->GetFont():nullptr;
+  if(!font)font=screen->GetFont();if(!font)return;
+  if(!captionView)captionView=new zCView(0,0,8192,8192);
+  auto& view=*captionView;
+  view.pposx=0;view.pposy=0;view.psizex=screen->psizex;view.psizey=screen->psizey;
+  view.SetFont(font);view.ClrPrintwin();
+  int y=screen->psizey*78/100;int line=font->GetFontY()+4;
+  DrawLine(view,cue->first,y);DrawLine(view,cue->second,y+line);
+  view.DrawItems();view.ClrPrintwin();
+}
+void __fastcall DrawHooked(oCGame*,void*);
+auto DrawHook=Union::CreateHook(SIGNATURE_OF(&oCGame::UpdatePlayerStatus),&DrawHooked,Union::HookType::Hook_Detours);
+void __fastcall DrawHooked(oCGame* game,void* edx) {
+  DrawHook(game,edx);
+  Draw(game);
+}
+}
+}
