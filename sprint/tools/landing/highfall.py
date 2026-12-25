@@ -89,21 +89,23 @@ def make(mode):
     # The right leg does not abruptly land in a symmetrical crouch.
     # It travels directly into a forward catching step, then supports
     # the body before recovering to the approved sprint phase.
-    contact=.38;release=.60;finish=.84
+    contact=.32;release=.76;finish=.90
     if t<=contact:
      w=ease(t/contact);goal=(1-w)*first+w*anchor;goal[1]+=8.*math.sin(math.pi*w)**2;plant=w**4
      rot=Slerp([0,1],R.from_matrix([start,baseg[30,ft,:3,:3]]))(w).as_matrix()
     elif t<=release:
-     goal=anchor.copy();plant=1.;rot=baseg[30,ft,:3,:3].copy()
+     goal=anchor.copy();plant=1.;rot=R.from_euler('x',44*ease((t-.51)/(release-.51)),degrees=True).as_matrix()@baseg[30,ft,:3,:3]
     elif t<finish:
-     w=ease((t-release)/(finish-release));goal=(1-w)*anchor+w*raw[toe,:3,3];goal[1]=max(goal[1]+8.*math.sin(math.pi*w)**2, 2.5+13.*math.sin(math.pi*w));plant=0.;rot=Slerp([0,1],R.from_matrix([baseg[30,ft,:3,:3],rg]))(w).as_matrix()
+     w=ease((t-release)/(finish-release));goal=(1-w)*anchor+w*raw[toe,:3,3];goal[1]=max(goal[1]+8.*math.sin(math.pi*w)**2, 2.5+13.*math.sin(math.pi*w));plant=0.;rot=Slerp([0,1],R.from_matrix([R.from_euler('x',44.,degrees=True).as_matrix()@baseg[30,ft,:3,:3],rg]))(w).as_matrix()
     else:continue
    oldpole=pole_at(initial,th,cl,ft);newpole=unit(np.array([-.07 if j==0 else .07,0.,1.]));pole=unit((1-ease(t/.10))*oldpole+ease(t/.10)*newpole)
    solve_leg(p,th,cl,ft,toe,goal,rot,pole,raw)
    # The mesh sole defines the contact plane, not the abstract toe bone.
-   g=global_mats(p,parents);low=float(skin(g)[foot_groups[j],1].min());minfloor=(1-plant)*max(0.,low)
-   if low<.15 or plant>.99:
-    target=goal.copy();target[1]+=.15-low if plant>.99 else max(0.,.15-low)
+   g=global_mats(p,parents);low=float(skin(g)[foot_groups[j],1].min())
+   floor=.15+min(4.,75.*(contact-t)) if j==1 and t<contact else .15
+   force=plant>.99 and t>=contact
+   if low<floor or force:
+    target=goal.copy();target[1]+=floor-low if force else max(0.,floor-low)
     solve_leg(p,th,cl,ft,toe,target,rot,pole,raw)
   # Later poses already have the approved contact-constrained geometry.
   # Fix small transient sole penetration after interpolation, preserving root.
