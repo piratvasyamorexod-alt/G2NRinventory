@@ -135,14 +135,14 @@ void TraceFrame(bool hasTexture,int width,int height) {
   char path[MAX_PATH]={};
   DWORD size=GetModuleFileNameA(nullptr,path,MAX_PATH);
   if(!size||size>=MAX_PATH)return;
-  auto* last=std::strrchr(path,'\\\\');
+  auto* last=std::strrchr(path,'\\');
   if(!last||last-path+1+sizeof("G2NRKarinSubtitles.log")>=MAX_PATH)return;
   std::strcpy(last+1,"G2NRKarinSubtitles.log");
   HANDLE h=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
   if(h==INVALID_HANDLE_VALUE)return;
   std::string log="R6.4: live song cue reached; embedded captions loaded; native frame=";
   log+=(hasTexture?"yes":"no");
-  log+="; screen="+std::to_string(width)+"x"+std::to_string(height)+"\\r\\n";
+  log+="; screen="+std::to_string(width)+"x"+std::to_string(height)+"\r\n";
   DWORD written=0;WriteFile(h,log.data(),static_cast<DWORD>(log.size()),&written,nullptr);CloseHandle(h);
 }
 void DrawLine(zCView& view,const std::string& s,int y,zCOLOR color) {
@@ -196,7 +196,7 @@ void Draw(oCGame* game) {
   zCOLOR white,title;white.dword=0xffffffffu;title.dword=0xffe6c982u;
   const int lines=cue->second.empty()?2:3;
   const int top=y+(h-lines*line)/2;
-  DrawLine(view,"\\xCA\\xE0\\xF0\\xE8\\xED",top,title);
+  DrawLine(view,"\xCA\xE0\xF0\xE8\xED",top,title);
   DrawLine(view,cue->first,top+line,white);
   DrawLine(view,cue->second,top+line*2,white);
   view.DrawItems();view.ClrPrintwin();
