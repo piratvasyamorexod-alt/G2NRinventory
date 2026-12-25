@@ -90,7 +90,8 @@ class TradePanel {
     struct Side {
         Grid grid;
         InventoryLayout::FittedTabs tabs;
-        Box scrollbar;
+        Box scrollbar, searchBox, searchClear;
+        std::optional<InventoryPosition> beforeSearch;
         std::vector<Slot> items;
         std::array<int, CategoryCount> counts{};
         Category category = Category::All;
@@ -118,6 +119,8 @@ class TradePanel {
     InventoryPanel& ui;
     InventoryPair pair;
     std::array<Side, 2> sides;
+    InventorySearch::PairQueries queries;
+    int searchSide = -1;
     InventoryLayout::PairHeader header{};
     Box bulkButton, footer, card, confirm, cancel, number, slider;
     int currency = -1;
@@ -127,6 +130,26 @@ class TradePanel {
     std::optional<Choice> keyboard;
     std::string status;
     std::vector<FlyingTransfer> flights;
+
+    void ChangeSearch(int i, std::string next) {
+        auto& side = sides[i];
+        const bool wasActive = queries.Active(i);
+        if (!queries.Set(i, std::move(next))) return;
+        const bool active = queries.Active(i);
+        if (!wasActive && active) {
+            side.beforeSearch = InventoryPosition{side.category, side.firstRow};
+            side.category = Category::All;
+        }
+        side.firstRow = 0;
+        if (!active && side.beforeSearch) {
+            side.category = side.beforeSearch->category;
+            side.firstRow = side.beforeSearch->firstRow;
+            side.beforeSearch.reset();
+        }
+        if (keyboard && keyboard->side == i) keyboard.reset();
+        ui.tooltipTop = 0;
+        Refresh();
+    }
 
     int SellPrice(oCViewDialogTrade& dialog, oCItem& item) const {
         if (item.GetInstance() == currency || (item.flags & ITM_FLAG_ACTIVE)) return 0;
@@ -442,6 +465,24 @@ public:
 
     const InventoryPair& Pair() const { return pair; }
 
+    bool IsSearchFocused() const { return searchSide >= 0; }
+    void BlurSearch() {
+        if (std::exchange(searchSide, -1) >= 0) EndSearchKeyboard();
+    }
+    void FocusSearch(int i) {
+        if (!pair.shop || deal) return;
+        if (std::exchange(searchSide, i) < 0) BeginSearchKeyboard();
+    }
+    bool FocusSelectedSearch() {
+        if (!pair.shop || deal) return false;
+        FocusSearch(keyboard ? keyboard->side : 0);
+        return true;
+    }
+    void EditSearch(int key) {
+        if (IsSearchFocused() && !deal && pair.CanOverlay())
+            ChangeSearch(searchSide, InventoryPanel::EditedSearchText(key, queries.Text(searchSide)));
+    }
+
     void Layout() {
         ui.panel.SetFont(screen->GetFont());
         ui.textView.SetFont(screen->GetFont());
@@ -457,7 +498,9 @@ public:
         sides[0].tabs = InventoryLayout::FitCategoryTabs(pane, CategoryTabHeight(), false);
         sides[1].tabs = InventoryLayout::FitCategoryTabs(pane, CategoryTabHeight(), true);
         const int tabsHeight = InventoryLayout::PairTabBandHeight(pane, CategoryTabHeight());
-        const int chrome = 4 * h + 4 * pad + tabsHeight + gap;
+        const int searchHeight = pair.shop ? h + 6 : 0;
+        const int searchBand = pair.shop ? searchHeight + 5 : 0;
+        const int chrome = 4 * h + 4 * pad + tabsHeight + gap + searchBand;
         auto grid = InventoryLayout::MakeGrid({0, 0, pane, screen->psizey * 78 / 100 - chrome}, target, gap);
         const int panelX = (screen->psizex - width) / 2;
         const int x = panelX + pad;
@@ -470,11 +513,13 @@ public:
         header.MoveDown(ui.bounds.y);
         Place(ui.panel, ui.bounds);
         Place(ui.textView, ui.bounds);
-        const int tabsTop = header.tabsTop;
+        const int tabsTop = header.tabsTop + searchBand;
         for (int i = 0; i < 2; ++i) {
             grid.area.x = x + i * (pane + 3 * pad);
             grid.area.y = tabsTop + tabsHeight + gap;
             sides[i].grid = grid;
+            sides[i].searchBox = {grid.area.x, header.tabsTop, grid.area.width, searchHeight};
+            sides[i].searchClear = {sides[i].searchBox.Right() - searchHeight, header.tabsTop, searchHeight, searchHeight};
             sides[i].tabs.MoveBy(grid.area.x, tabsTop + (tabsHeight - sides[i].tabs.height) / 2);
             sides[i].firstRow = std::clamp(sides[i].firstRow, 0, grid.LastRow(static_cast<int>(sides[i].items.size())));
             sides[i].scrollbar = {grid.area.Right() + 1, grid.area.y, pad, grid.area.height};
@@ -539,7 +584,7 @@ public:
                 const bool matches = side.category == Category::All || side.category == kind
                     || (side.category == Category::Recent && recent);
                 const int amount = side.category == Category::Sale ? held : matches ? available : 0;
-                if (amount > 0) {
+                if (amount > 0 && queries.Match(i, item->name.ToChar())) {
                     const int damage = kind == Category::Weapons ? WeaponDamage(*item) : 0;
                     const bool upgrade = (!hero || kind == Category::Armor) && gear.IsUpgrade(*item, kind, damage);
                     side.items.push_back({item, price, {0, kind, damage, rank, amount}, upgrade});
@@ -601,6 +646,16 @@ public:
             }
             return false;
         }
+        if (pair.shop) {
+            for (int i = 0; i < 2; ++i) {
+                auto& side = sides[i];
+                if (!side.searchBox.Hit(point.x, point.y)) continue;
+                if (!queries.Text(i).empty() && side.searchClear.Hit(point.x, point.y)) ChangeSearch(i, {});
+                FocusSearch(i);
+                return false;
+            }
+        }
+        BlurSearch();
         if (header.close.Hit(point.x, point.y)) return Back();
         for (int i = 0; i < 2; ++i) {
             auto& side = sides[i];
@@ -631,6 +686,7 @@ public:
     }
 
     bool Back() {
+        if (IsSearchFocused()) { BlurSearch(); return false; }
         if (!deal) {
             flights.clear();
             return true;
@@ -728,6 +784,8 @@ public:
             const auto label = header.Title(side.grid.area, h, i == 1, walletReserve);
             ui.Text(label.x, label.y, title, label.width, Bronze);
             ui.Fill({side.grid.area.x, side.grid.area.y - 2, side.grid.area.width, 1}, Rule);
+            if (pair.shop) ui.DrawSearchField(side.searchBox, side.searchClear, queries.Text(i),
+                searchSide == i, deal ? std::nullopt : point);
             ui.DrawTabs(side.tabs, side.category, side.counts, deal ? std::nullopt : point);
             const int slots = side.grid.columns * side.grid.rows, first = side.firstRow * side.grid.columns;
             for (int slot = 0; slot < slots; ++slot) {
@@ -741,6 +799,10 @@ public:
                 ui.Frame(cell, hot ? Bright : selected ? Bronze : Rule);
                 if (entry && entry->entry.quantity > 1) ui.Text(cell.x + 3, cell.Bottom() - h,
                     std::to_string(entry->entry.quantity), cell.width - 7, Bright, true);
+            }
+            if (pair.shop && queries.Active(i) && side.items.empty()) {
+                ui.Text(side.grid.area.x + 5, side.grid.area.y + 5,
+                    ui.Label(L"Ничего не найдено", "No items found"), side.grid.area.width - 10, Bronze);
             }
             ui.ScrollBar(side.scrollbar, side.grid.rows,
                          (static_cast<int>(side.items.size()) + side.grid.columns - 1) / side.grid.columns, side.firstRow);

@@ -95,6 +95,17 @@ int main() {
     assert(!InventorySearch::Matches("", "a"));
     assert(InventorySearch::Matches(helmet, InventorySearch::Trim("    ")));
     assert(InventorySearch::Trim("  rusty sword  ") == "rusty sword");
+    {
+        InventorySearch::PairQueries q;
+        assert(q.Match(0, "Rusty Sword") && q.Match(1, "Bow"));
+        assert(q.Set(0, "  sword  ") && q.Active(0) && !q.Active(1));
+        assert(q.Match(0, "Rusty Sword") && !q.Match(0, "Bow") && q.Match(1, "Bow"));
+        assert(q.Set(1, "bow") && q.Match(1, "Bow") && !q.Match(1, "Sword"));
+        assert(!q.Match(0, "Bow") && q.Match(0, "Sword"));
+        assert(q.Set(0, "") && !q.Active(0) && q.Match(0, "Bow") && q.Active(1));
+        assert(!q.Set(1, "bow"));
+        assert(q.Set(1, "\xD1\xCC\xCE\xCB\xC0") && q.Match(1, "\xF1\xEC\xEE\xEB\xE0"));
+    }
     assert(FormatGold(0) == "0");
     assert(FormatGold(999) == "999");
     assert(FormatGold(1000) == "1 000");

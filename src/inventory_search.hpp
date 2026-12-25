@@ -1,7 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace InventorySearch {
 
@@ -23,5 +26,20 @@ inline bool Matches(std::string_view name, std::string_view query) {
     return query.empty() || std::search(name.begin(), name.end(), query.begin(), query.end(),
         [](unsigned char a, unsigned char b) { return Fold(a) == Fold(b); }) != name.end();
 }
+
+// Separate query storage for each trade pane, never a shared global filter.
+class PairQueries {
+    std::array<std::string, 2> queries{};
+public:
+    const std::string& Text(int side) const { return queries.at(side); }
+    bool Active(int side) const { return !Trim(Text(side)).empty(); }
+    bool Match(int side, std::string_view name) const { return Matches(name, Trim(Text(side))); }
+    bool Set(int side, std::string value) {
+        auto& current = queries.at(side);
+        if (current == value) return false;
+        current = std::move(value);
+        return true;
+    }
+};
 
 } // namespace InventorySearch

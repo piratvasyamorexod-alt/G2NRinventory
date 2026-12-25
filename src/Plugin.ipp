@@ -482,7 +482,7 @@ class InventoryPanel {
         }
     }
 
-    void DrawSearch(std::optional<POINT> point) {
+    void DrawSearchField(Box searchBox, Box searchClear, const std::string& searchText, bool searchFocused, std::optional<POINT> point) {
         const auto hovered = point && searchBox.Hit(point->x, point->y);
         Fill(searchBox, 0xFF141710);
         Frame(searchBox, searchFocused || hovered ? Bronze : Rule);
@@ -500,6 +500,10 @@ class InventoryPanel {
         }
         Text(searchBox.x + 6, searchBox.y + (searchBox.height - lineHeight) / 2,
              std::move(visible), room, searchText.empty() && !searchFocused ? Bronze : Bright);
+    }
+
+    void DrawSearch(std::optional<POINT> point) {
+        DrawSearchField(searchBox, searchClear, searchText, searchFocused, point);
     }
 
     void ChangeSearch(std::string next, oCNpcInventory& inv) {
@@ -857,8 +861,7 @@ public:
         inv.SetHandleEventTop();
     }
 
-    void EditSearch(int key, oCNpcInventory& inv) {
-        auto next = searchText;
+    static std::string EditedSearchText(int key, std::string next) {
         if (key == KEY_BACK) {
             if (!next.empty()) next.pop_back();
         } else if (key == KEY_DELETE) {
@@ -866,16 +869,16 @@ public:
         } else {
             // HandleEvent receives a DirectInput scan code, not a character.
             // Translate on the game thread using the active Windows keyboard layout.
-            if (key <= 0 || key >= 0x80) return;
+            if (key <= 0 || key >= 0x80) return next;
             BYTE state[256]{};
-            if (!GetKeyboardState(state)) return;
-            if ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return;
+            if (!GetKeyboardState(state)) return next;
+            if ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) return next;
             if (GetAsyncKeyState(VK_SHIFT) & 0x8000) state[VK_SHIFT] |= 0x80;
             else state[VK_SHIFT] &= 0x7F;
             const auto layout = GetKeyboardLayout(0);
             const auto scan = static_cast<UINT>(key);
             const auto vk = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout);
-            if (!vk) return;
+            if (!vk) return next;
             wchar_t letters[8]{};
             // Don't alter the game's Windows dead-key buffer.
             const int count = ToUnicodeEx(vk, scan, state, letters, 8, 4, layout);
@@ -887,7 +890,11 @@ public:
                     && !substituted) next.push_back(byte);
             }
         }
-        ChangeSearch(std::move(next), inv);
+        return next;
+    }
+
+    void EditSearch(int key, oCNpcInventory& inv) {
+        ChangeSearch(EditedSearchText(key, searchText), inv);
     }
 
     void ToggleHelp() {
@@ -1407,6 +1414,7 @@ class InventorySession {
             // back, any newly buffered clicks belong to the active window.
             if (!focused) events.Discard();
             panel.BlurSearch();
+            trade.BlurSearch();
             panel.DragQuantity(std::nullopt, false);
             trade.DragQuantity(std::nullopt, false);
             pressedItem.reset();
@@ -1631,6 +1639,7 @@ bool CloseSession(bool reacquire = true) {
     bool restoreMouse = false;
     if (closing) {
         closing->panel.BlurSearch();
+        closing->trade.BlurSearch();
         if (!closing->trade.Pair().other) closing->panel.RememberPosition();
         restoreMouse = closing->StopMouse(reacquire);
     }
@@ -1951,7 +1960,12 @@ void __fastcall RouteSearchKeyboard(zCInput_Win32* input, void* edx) {
         SearchKeyboardHook(input, edx);
         return;
     }
-    if (session && !InventoryMouse::HasFocus(hWndApp)) session->panel.BlurSearch();
+    if (session && !InventoryMouse::HasFocus(hWndApp)) {
+        session->panel.BlurSearch();
+        session->trade.BlurSearch();
+    }
+    if (session && session->trade.IsSearchFocused() && !session->trade.Pair().CanOverlay())
+        session->trade.BlurSearch();
 
     // Preserve the native keyboard's previous physical state only while its
     // producer runs, then hide it again before callbacks and scripts can poll.
@@ -1960,9 +1974,15 @@ void __fastcall RouteSearchKeyboard(zCInput_Win32* input, void* edx) {
     std::vector<int> textKeys;
     MaskSearchKeyboard(*input, &textKeys);
     for (int key : textKeys) {
-        if (!session || !player || !session->panel.IsSearchFocused()
-            || !PersonalInventory(&player->inventory2)) break;
-        SearchTextKey(session->panel, player->inventory2, key);
+        if (!session || !player) break;
+        if (session->trade.IsSearchFocused() && session->trade.Pair().CanOverlay()) {
+            if (key == KEY_ESCAPE || key == KEY_RETURN || key == KEY_NUMPADENTER || key == KEY_TAB) {
+                session->trade.BlurSearch();
+                searchKeyboard.IgnoreUntilRelease(key);
+            } else session->trade.EditSearch(key);
+        } else if (session->panel.IsSearchFocused() && PersonalInventory(&player->inventory2)) {
+            SearchTextKey(session->panel, player->inventory2, key);
+        } else break;
     }
 }
 
@@ -2037,6 +2057,11 @@ int __fastcall TradeKey(oCViewDialogTrade* dialog, void* edx, int key) {
     if (!session || session->trade.Pair().shop != dialog || !session->trade.Pair().CanOverlay())
         return TradeKeyHook(dialog, edx, key);
     if (InventorySearchBlocksKey(key) || !session->HasFocus()) return TRUE;
+    if (key == KEY_F && (GetAsyncKeyState(VK_CONTROL) & 0x8000)
+        && !(GetAsyncKeyState(VK_MENU) & 0x8000) && session->trade.FocusSelectedSearch()) {
+        searchKeyboard.IgnoreUntilRelease(key);
+        return TRUE;
+    }
     key = NormalizePairInventoryKey(key, session->trade);
     const bool wasConfirming = session->trade.HasConfirmation();
     if (key == KEY_RETURN || key == KEY_NUMPADENTER) session->trade.Refresh();
