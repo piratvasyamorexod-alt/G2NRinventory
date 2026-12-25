@@ -13,12 +13,16 @@ namespace GOTHIC_NAMESPACE {
 namespace {
 constexpr unsigned long HumanChecksum=0xc63488c2UL;
 constexpr char Overlay[]="G2NR_SPRINT.MDS";
+constexpr char WadeOverlay[]="G2NR_SPRINT_WADE.MDS";
+constexpr char WadeProto[]="G2NR_SPRINT_WADE";
+constexpr const char* WadeNames[]={"S_WALKWL","T_WALK_2_WALKWL","T_WALKWL_2_WALK"};
 constexpr char LandOverlay[]="G2NR_SPRINT_LAND.MDS";
 constexpr char AcroLandOverlay[]="G2NR_SPRINT_ALAND.MDS";
 constexpr char FallOverlay[]="G2NR_SPRINT_FALL.MDS";
 constexpr char MagFallOverlay[]="G2NR_SPRINT_MFALL.MDS";
-bool landOverlayFailed=false, fallOverlayFailed=false;
-std::uintptr_t lastLandSignature=0;
+bool landOverlayFailed=false, fallOverlayFailed=false, wadeOverlayFailed=false;
+std::uintptr_t lastLandSignature=0, lastWadeSignature=0;
+bool lastWadeAllowed=false;
 G2NRSprint::State state;
 bool changingWorld=false, shuttingDown=false;
 oCNpc* knownHero=nullptr;
@@ -38,7 +42,7 @@ void Log(const char* line) {
         file.open(path,std::ios::app);
     }
     if (!file) { file.clear(); file.open("G2NRSprint.log",std::ios::app); }
-    if (file) file << "[G2NRSprint 0.3.9] " << line << '\n';
+    if (file) file << "[G2NRSprint 0.4.0] " << line << '\n';
 }
 bool Focus() {
     HWND window=GetForegroundWindow();
@@ -264,6 +268,105 @@ bool MovementSafe() {
         || ai->aboveFloor>50.0f) return false;
     return body==BS_STAND || body==BS_RUN || body==BS_SPRINT;
 }
+// Dedicated forward-waterwalk overlay kept across the whole Y session.
+// Applying/removing model overlays stops every ordinary animation channel,
+// so never add/remove repeatedly at a water boundary or during an active
+// water/land transition. All three names already exist in the native graph.
+bool WadeModel(zCModel* model) { return HasLandingModel(model,WadeProto); }
+bool WadeBusy(zCModel* model) {
+    if (!model) return false;
+    for (int i=1;i<model->modelProtoList.GetNumInList();++i) {
+        auto* proto=model->modelProtoList[i];
+        if (!NamedPrototype(proto,WadeProto)) continue;
+        for (auto* name : WadeNames) {
+            const auto* ani=ProtoAni(proto,name);
+            if (ani && model->IsAniActive(const_cast<zCModelAni*>(ani))) return true;
+        }
+    }
+    return false;
+}
+bool WadeNativeBusy(zCModel* model) {
+    if (!model) return false;
+    for (const char* name : {"S_WALKWL","S_WALKWBL","S_WALKWR","S_WALKWBR",
+        "T_WALK_2_WALKWL","T_WALKWL_2_WALK","T_WALKWR_2_WALK",
+        "T_WALK_2_WALKWBL","T_WALKWBL_2_WALK","T_WALKWSTRAFEL","T_WALKWSTRAFER",
+        "T_WALKWTURNL","T_WALKWTURNR","T_RUNL_2_WALKWL","T_WALKWL_2_RUNL",
+        "T_WALKL_2_WALKWL","T_WALKWL_2_WALKL","T_SNEAKL_2_WALKWL","T_WALKWL_2_SNEAKL",
+        "T_SWIMF_2_WALKWL","T_WALKWL_2_SWIMF","T_SWIMB_2_WALKWBL","T_WALKWBL_2_SWIMB"})
+        if (ActiveByName(model,name)) return true;
+    return false;
+}
+bool WadeBoundary(zCModel* model) {
+    if (!player || !model || !Context() || player->GetInteractMob() || player->interactItem) return false;
+    auto* ai=player->GetAnictrl();
+    const int bs=player->GetBodyState(),body=bs & BS_ONLY_STATE;
+    if (!ai || (bs & BS_MOD_ACTIVE) || body==BS_JUMP || body==BS_FALL
+        || body==BS_SWIM || body==BS_DIVE || ai->GetActionMode()>=ANI_ACTION_SWIM
+        || (ai->aboveFloor>50.0f && ai->GetActionMode()!=ANI_ACTION_WATERWALK)) return false;
+    const int action=ai->GetActionMode();
+    const bool neutralBody=body==(BS_STAND & BS_ONLY_STATE) || body==(BS_RUN & BS_ONLY_STATE)
+        || body==(BS_SPRINT & BS_ONLY_STATE) || body==(BS_WALK & BS_ONLY_STATE)
+        || body==(BS_SNEAK & BS_ONLY_STATE);
+    const bool neutralAction=action==ANI_ACTION_STAND || action==ANI_ACTION_WALK
+        || action==ANI_ACTION_SNEAK || action==ANI_ACTION_RUN || action==ANI_ACTION_WATERWALK;
+    if (!neutralBody || !neutralAction) return false;
+    return !LandingActive(model) && !WadeBusy(model) && !WadeNativeBusy(model);
+}
+bool DetectWadeVariantUncached(zCModel* model) {
+    if (!Compatible(model)) return false;
+    auto* base=model->modelProtoList[0];
+    struct Expected { const char* name;const char* next;int frames;float fps; };
+    for (const auto& clip : {Expected{"S_WALKWL","S_WALKWL",15,10.f},
+            Expected{"T_WALK_2_WALKWL","S_WALKWL",13,25.f},
+            Expected{"T_WALKWL_2_WALK","S_WALK",11,24.f}}) {
+        const auto* a=ProtoAni(base,clip.name);
+        if (!a || a->aniType!=zMDL_ANI_TYPE_NORMAL || a->numFrames!=clip.frames
+            || std::fabs(a->fpsRate-clip.fps)>.01f || !Eq(a->nextAniName,clip.next)) return false;
+    }
+    for (int i=1;i<model->modelProtoList.GetNumInList();++i) {
+        auto* p=model->modelProtoList[i];
+        if (!p || NamedPrototype(p,WadeProto)) continue;
+        for (auto* name : WadeNames) if (ProtoAni(p,name)) return false;
+    }
+    return true;
+}
+bool DetectWadeVariant(zCModel* model) {
+    if (!model) return false;
+    const auto sig=LandSignature(model);
+    if (sig!=lastWadeSignature) {
+        lastWadeAllowed=DetectWadeVariantUncached(model);
+        lastWadeSignature=sig;
+    }
+    return lastWadeAllowed;
+}
+void RemoveWade() {
+    lastWadeSignature=0;lastWadeAllowed=false;
+    if (!player || !player->GetHomeWorld()) return;
+    if (HasOverlay(*player,WadeOverlay) || WadeModel(player->GetModel())) {
+        player->RemoveOverlay(zSTRING(WadeOverlay));Log("wade overlay removed");
+    }
+}
+void SyncWade() {
+    if (!player || !player->GetHomeWorld() || !Context()) return;
+    auto* model=player->GetModel();
+    const bool present=HasOverlay(*player,WadeOverlay) || WadeModel(model);
+    if (!state.enabled && !present) return;
+    const int mode=player->GetWeaponMode();
+    const bool desired=state.enabled && !wadeOverlayFailed && DetectWadeVariant(model);
+    const bool canApply=(mode==NPC_WEAPON_NONE || mode==NPC_WEAPON_MAG)
+        && (mode!=NPC_WEAPON_NONE || (!player->GetLeftHand() && !player->GetRightHand()));
+    if (present) {
+        // Do not change overlays while a wade/swim/landing animation is active.
+        // If a later potion wins model lookup, leave it alone until neutral.
+        if (!desired && WadeBoundary(model)) RemoveWade();
+        return;
+    }
+    if (!desired || !canApply || !WadeBoundary(model)) return;
+    player->ApplyOverlay(zSTRING(WadeOverlay));
+    if (!HasOverlay(*player,WadeOverlay) || !WadeModel(player->GetModel())) {
+        wadeOverlayFailed=true;RemoveWade();Log("wade overlay unavailable; native fallback");
+    } else Log("wade overlay applied");
+}
 void Remove() {
     // Never dereference a remembered hero or model after a world transition.
     // Only the exact overlay we own is removed. Native NPC method maintains ani controller IDs.
@@ -285,7 +388,7 @@ void RemoveWhenGrounded() {
 }
 void Reset() {
     previousLanding=false; previousLandingBody=-1;
-    Remove(); state.reset(); knownHero=nullptr; knownWorld=nullptr; loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
+    RemoveWade(); Remove(); state.reset(); knownHero=nullptr; knownWorld=nullptr; loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false; wadeOverlayFailed=false;
 }
 void TraceLanding() {
     // Use the same validated animation-ID lookup already used for lifetime
@@ -305,13 +408,14 @@ void TraceLanding() {
 void Tick() {
     if (shuttingDown || changingWorld || !ogame || !player || !player->GetHomeWorld()) return;
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
-        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
+        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false; wadeOverlayFailed=false;
         previousLanding=false; previousLandingBody=-1;
-        Remove();
+        RemoveWade(); Remove();
     }
     TraceLanding();
     const bool down=(GetAsyncKeyState('Y') & 0x8000)!=0 || (zinput && zinput->KeyPressed(KEY_Y));
     state.release(down);
+    SyncWade();
     if (!state.enabled || state.saving || !MovementSafe()) { RemoveWhenGrounded(); return; }
     auto* model=player->GetModel();
     if (!Compatible(model)) {
@@ -336,7 +440,7 @@ int __fastcall HandleY(oCGame* game,void* edx,int key) {
         || ((GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_CONTROL))&0x8000))
         return KeyHook(game,edx,key);
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
-        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false;
+        state.reset(); knownHero=player; knownWorld=player->GetHomeWorld(); loggedUnsupported=false; landOverlayFailed=false; fallOverlayFailed=false; wadeOverlayFailed=false;
     }
     if (state.press()) {
         Log(state.enabled?"Y: sprint enabled":"Y: sprint disabled");
@@ -443,7 +547,7 @@ bool FastSurfaceSwim(zCModel* model) {
 // animation override (including the vanilla speed-potion waterwalk).
 bool FastWade(zCModel* model) {
     if (!state.enabled || !player || model!=player->GetModel() || !Context()
-        || !Compatible(model) || !ForwardHeld()
+        || !Compatible(model) || WadeModel(model) || HasOverlay(*player,WadeOverlay) || !ForwardHeld()
         || player->GetWeaponMode()!=NPC_WEAPON_NONE
         || player->GetLeftHand() || player->GetRightHand()
         || player->GetInteractMob() || player->interactItem) return false;
@@ -493,7 +597,7 @@ void __fastcall Save(oCGame*,void*,int,zBOOL);
 auto SaveHook=Union::CreateHook(SIGNATURE_OF(&oCGame::WriteSavegame),&Save,Union::HookType::Hook_Detours);
 void __fastcall Save(oCGame* game,void* edx,int slot,zBOOL globals) {
     if (game!=ogame) { SaveHook(game,edx,slot,globals); return; }
-    state.saving=true; Remove(); SaveHook(game,edx,slot,globals); state.saving=false;
+    state.saving=true; RemoveWade(); Remove(); SaveHook(game,edx,slot,globals); state.saving=false;
 }
 void __fastcall Load(oCGame*,void*,int,zBOOL);
 auto LoadHook=Union::CreateHook(SIGNATURE_OF(&oCGame::LoadSavegame),&Load,Union::HookType::Hook_Detours);

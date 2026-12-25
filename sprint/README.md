@@ -1,3 +1,7 @@
+G2NRSprint 0.4.0 – natural waterwalk V5
+
+The approved 34-frame, 50 fps forward-waterwalk loop travels 158.4cm in .66s. The independent G2NR_SPRINT_WADE overlay reuses exactly S_WALKWL, T_WALK_2_WALKWL, T_WALKWL_2_WALK, with matching endpoints and native next animation names. Backwards alias and native swim, dive, strafe/turn transitions are untouched. It is applied once at a safe boundary per Y session, held through water/land, deferred removal until no active wade/swim/landing transitions; reset and save remove only owned overlays. Exact native shape/animation graph and no other waterwalk override required for replacement; on unsupported native clips the 0.3.9 player-only rate fallback remains, with no global changes. Original 0.3.8 sprint/brake/landing assets unchanged. Live test required.
+
 G2NRSprint 0.3.9 – faster forward wading
 
 Y-enabled forward waterwalk S_WALKWL (unarmed) runs at 1.65x native cycle rate. Retains normal animation, no additional model overlay or animation IDs. Native potion/other S_WALKWL overrides, direction changes, transitions, swimming/diving, and disabled sprint are excluded. The existing surface swim multiplier remains 1.4x; all 0.3.8 animation assets are unchanged. Windows build required, live test pending.
