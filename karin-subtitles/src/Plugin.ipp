@@ -122,14 +122,37 @@ const Cue* At(int ms) {
   }
   return nullptr;
 }
-// Use the very same frame and native text formatting as ordinary in-game
-// dialogue. A separate view keeps the NPC's own message queue, UI and focus
-// completely independent. DrawItems is invoked only during a live lyric.
+// Draw the stock dialog texture in its own non-interactive view, then draw
+// the lyrics using the full-screen path proven in the R6.2 in-game test.
+// Do not depend on the visibility, geometry, font, or flags of an inactive
+// native conversation view.
 zCView* captionView=nullptr;
-const Cue* drawnCue=nullptr;
-zCFont* drawnFont=nullptr;
-int drawnW=0,drawnH=0;
-DWORD drawnColor=0;
+zCView* frameView=nullptr;
+bool triedTexture=false;
+bool logged=false;
+void TraceFrame(bool hasTexture,int width,int height) {
+  if(logged)return;logged=true;
+  char path[MAX_PATH]={};
+  DWORD size=GetModuleFileNameA(nullptr,path,MAX_PATH);
+  if(!size||size>=MAX_PATH)return;
+  auto* last=std::strrchr(path,'\\\\');
+  if(!last||last-path+1+sizeof("G2NRKarinSubtitles.log")>=MAX_PATH)return;
+  std::strcpy(last+1,"G2NRKarinSubtitles.log");
+  HANDLE h=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(h==INVALID_HANDLE_VALUE)return;
+  std::string log="R6.4: live song cue reached; embedded captions loaded; native frame=";
+  log+=(hasTexture?"yes":"no");
+  log+="; screen="+std::to_string(width)+"x"+std::to_string(height)+"\\r\\n";
+  DWORD written=0;WriteFile(h,log.data(),static_cast<DWORD>(log.size()),&written,nullptr);CloseHandle(h);
+}
+void DrawLine(zCView& view,const std::string& s,int y,zCOLOR color) {
+  if(s.empty())return;
+  zSTRING str(s.c_str());
+  int w=view.GetFont()->GetFontX(str);
+  if(w<=0||w>screen->psizex-16)return;
+  int x=(screen->psizex-w)/2;
+  view.CreateText(view.anx(x),view.any(y),str,0,color,FALSE,TRUE);
+}
 void Draw(oCGame* game) {
   if(game!=ogame||!player||!screen||!zrenderer||!parser||game->inLoadSaveGame||
      game->loadNextLevel||game->IsOnPause()||zCMenu::GetActive()||
@@ -138,36 +161,46 @@ void Draw(oCGame* game) {
      screen->psizex<480||screen->psizey<360) return;
   const int ms=SongTime();if(ms<0 || !ReadCues()) return;
   const auto* cue=At(ms);if(!cue)return;
-  auto* style=game->array_view[oCGame::GAME_VIEW_CONVERSATION];
-  if(!style||!style->backTex||!style->GetFont())return;
-  // Yield to normal dialogue; do not overwrite or open the actual game view.
-  if(game->array_view_visible[oCGame::GAME_VIEW_CONVERSATION]||
-     game->array_view_visible[oCGame::GAME_VIEW_CHOICE])return;
-  const int x=style->pposx,y=style->pposy,w=style->psizex,h=style->psizey;
-  if(x<0||y<0||w<100||h<30||x+w>screen->psizex||y+h>screen->psizey)return;
-  if(!captionView)captionView=new zCView(0,0,8192,8192);
-  auto& v=*captionView;
-  if(v.backTex!=style->backTex)v.InsertBack(style->backTex);
-  v.vposx=style->vposx;v.vposy=style->vposy;
-  v.vsizex=style->vsizex;v.vsizey=style->vsizey;
-  v.pposx=x;v.pposy=y;v.psizex=w;v.psizey=h;
-  v.color=style->color;v.alpha=style->alpha;v.alphafunc=style->alphafunc;
-  v.m_bFillZ=0;v.fxOpen=zCView::VIEW_FX_NONE;v.fxClose=zCView::VIEW_FX_NONE;
-  v.isOpen=TRUE;v.isClosed=FALSE;v.continueOpen=FALSE;v.continueClose=FALSE;
-  auto* font=style->GetFont();
-  zCOLOR speechColor=NPC_COLOR_TALK_NPC;
-  if(drawnCue!=cue||drawnFont!=font||drawnW!=w||drawnH!=h||drawnColor!=speechColor.dword) {
-    v.ClrPrintwin();v.SetFont(font);v.SetFontColor(style->fontColor);
-    v.DefPrintwin(50,50,8142,8142);
-    // Name is CP1251, like the embedded subtitle text.
-    zSTRING name("\\xCA\\xE0\\xF0\\xE8\\xED");
-    std::string joined=cue->first;
-    if(!cue->second.empty())joined+="\\n"+cue->second;
-    zSTRING lyrics(joined.c_str());
-    v.PrintMessageCXY(name,lyrics,0.0f,speechColor);
-    drawnCue=cue;drawnFont=font;drawnW=w;drawnH=h;drawnColor=speechColor.dword;
+  auto* gameText=game->GetTextView();
+  auto* font=gameText?gameText->GetFont():nullptr;
+  if(!font)font=screen->GetFont();if(!font)return;
+  const int sw=screen->psizex,sh=screen->psizey;
+  const int fh=font->GetFontY();if(fh<=0||fh>sh/6)return;
+  const int line=fh+4;
+  const int maxText=std::max(font->GetFontX(zSTRING(cue->first.c_str())),font->GetFontX(zSTRING(cue->second.c_str())));
+  const int w=std::min(sw-24,std::max(600,maxText+56));
+  const int h=std::min(sh-30,std::max(fh*6+fh/4,line*3+30));
+  const int x=(sw-w)/2,y=20;
+  if(!frameView)frameView=new zCView(0,0,8192,8192);
+  auto& frame=*frameView;
+  auto* native=game->array_view[oCGame::GAME_VIEW_CONVERSATION];
+  if(native&&native->backTex&&native->backTex!=frame.backTex)
+    frame.InsertBack(native->backTex);
+  if(!frame.backTex&&!triedTexture) {
+    triedTexture=true;frame.InsertBack(zSTRING("DLG_CONVERSATION.TGA"));
   }
-  v.DrawItems();
+  if(frame.backTex) {
+    frame.pposx=x;frame.pposy=y;frame.psizex=w;frame.psizey=h;
+    frame.vposx=screen->anx(x);frame.vposy=screen->any(y);
+    frame.vsizex=screen->anx(w);frame.vsizey=screen->any(h);
+    frame.color.dword=0xffffffffu;frame.alpha=255;
+    frame.alphafunc=zRND_ALPHA_FUNC_BLEND;frame.m_bFillZ=0;
+    frame.fxOpen=zCView::VIEW_FX_NONE;frame.fxClose=zCView::VIEW_FX_NONE;
+    frame.isOpen=TRUE;frame.isClosed=FALSE;frame.continueOpen=FALSE;frame.continueClose=FALSE;
+    frame.DrawItems();
+  }
+  if(!captionView)captionView=new zCView(0,0,8192,8192);
+  auto& view=*captionView;
+  view.pposx=0;view.pposy=0;view.psizex=sw;view.psizey=sh;
+  view.SetFont(font);view.ClrPrintwin();
+  zCOLOR white,title;white.dword=0xffffffffu;title.dword=0xffe6c982u;
+  const int lines=cue->second.empty()?2:3;
+  const int top=y+(h-lines*line)/2;
+  DrawLine(view,"\\xCA\\xE0\\xF0\\xE8\\xED",top,title);
+  DrawLine(view,cue->first,top+line,white);
+  DrawLine(view,cue->second,top+line*2,white);
+  view.DrawItems();view.ClrPrintwin();
+  TraceFrame(frame.backTex!=nullptr,sw,sh);
 }
 void __fastcall DrawHooked(oCGame*,void*);
 auto DrawHook=Union::CreateHook(SIGNATURE_OF(&oCGame::UpdatePlayerStatus),&DrawHooked,Union::HookType::Hook_Detours);
