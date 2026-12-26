@@ -1,31 +1,20 @@
-name: Build G2NRinventory
+name: Build G2NRSprint diagnostic
 on:
   push:
-    branches-ignore: [feat/standalone-sprint]
+    branches: [diagnostic/flat-jump-frame-trace]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  inventory-tests:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          c++ -std=c++17 -Wall -Wextra -Werror tests/inventory_layout.cpp -o inventory-layout
-          ./inventory-layout
-          c++ -std=c++17 -Wall -Wextra -Werror tests/inventory_native.cpp -o inventory-native
-          ./inventory-native
-          python3 tests/inventory_render_path.py
   windows:
-    needs: inventory-tests
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Build the Union plugin
+      - name: Build the diagnostic sprint plugin
         shell: powershell
-        run: ./Build-Windows.ps1
+        run: ./sprint/Build-Windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: G2NRinventory
-          path: release/G2NRinventory.vdf
+          name: G2NRSprint-code
+          path: sprint/release/G2NRSprint-code.vdf
           if-no-files-found: error
