@@ -607,6 +607,19 @@ void __fastcall BlendPelvis(zCModelNodeInst* node,void* edx,zCModel* model) {
         // Interpolate position samples even when ZenGin selects a discrete
         // master translation. The timer, frame counts and rotations are unchanged.
         if (!PelvisSample(entry.modelAni,v,true)) return;
+        // The 0.4.10 trace shows the sole still ~20 cm above the floor
+        // at the final take-off pose, then the visible pelvis descends
+        // ~20 cm only after the floor contact. Distribute part of that
+        // descent across the last 2.5 authored frames of the same flat
+        // take-off. Keep the root/actor/collision trajectory native.
+        // Fade this offset out with the actual take-off channel weight;
+        // never apply it to S_JUMP, J1 or the medium-fall graph.
+        const auto* active=entry.modelAni;
+        if (TakeoffName(active->protoAni->aniName) && lateTakeoff) {
+            const float p=std::fmin(1.f,std::fmax(0.f,(active->actFrame-18.5f)/2.5f));
+            const float ease=p*p*(3.f-2.f*p);
+            v[1]-=10.f*ease;
+        }
         for (int k=0;k<3;++k) total[k]+=v[k]*entry.weight;
         sum+=entry.weight;
     }
