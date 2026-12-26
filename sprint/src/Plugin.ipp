@@ -516,6 +516,76 @@ void TraceLanding() {
     if (braking!=previousBraking) Log(braking?"braking active":"braking ended");
     previousBraking=braking;
 }
+
+/* Read-only diagnostics: capture animation phases and root/foot positions once
+   per render, then flush as one bounded record after landing. No per-frame IO. */
+std::array<char, 196608> jumpTraceBuffer{};
+std::size_t jumpTraceUsed=0;
+ULONGLONG jumpTraceStart=0, jumpTraceLastActive=0;
+zCModel* jumpTraceModel=nullptr;
+unsigned jumpTraceFrames=0;
+template<class... Args> void TraceAppend(const char* fmt, Args... args) {
+    if (jumpTraceUsed>=jumpTraceBuffer.size()-1) return;
+    const auto remain=jumpTraceBuffer.size()-jumpTraceUsed;
+    const int n=std::snprintf(jumpTraceBuffer.data()+jumpTraceUsed,remain,fmt,args...);
+    if (n>0) jumpTraceUsed+=static_cast<std::size_t>(n)<remain?static_cast<std::size_t>(n):remain-1;
+}
+void FlushJumpTrace() {
+    if (jumpTraceUsed) Log(jumpTraceBuffer.data());
+    jumpTraceUsed=0; jumpTraceBuffer[0]=0; jumpTraceStart=0;
+    jumpTraceLastActive=0; jumpTraceModel=nullptr; jumpTraceFrames=0;
+}
+void TraceJumpFrames() {
+    if (!player || !state.enabled || state.saving || !Context()) { FlushJumpTrace(); return; }
+    auto* model=player->GetModel();
+    auto* ai=player->GetAnictrl();
+    if (!model || !ai || !Compatible(model) || !ModelHasOwn(model) ||
+        model->nodeList.GetNumInList()!=34) { FlushJumpTrace(); return; }
+    if (jumpTraceModel && jumpTraceModel!=model) FlushJumpTrace();
+    const int body=player->GetBodyState() & BS_ONLY_STATE;
+    static constexpr const char* names[]={
+        "S_RUNL","S_RUNR","S_MAGRUNL","S_MAGRUNR","T_RUNL_2_JUMP","T_RUNR_2_JUMP",
+        "T_MAGRUNL_2_JUMP","T_MAGRUNR_2_JUMP","T_STAND_2_JUMP","S_JUMP",
+        "T_JUMP_2_STAND","T_JUMP_2_RUNL","T_JUMP_2_MAGRUNL","S_FALLDN",
+        "T_JUMP_2_FALLDN","T_FALLDN_2_STAND","T_FALLDN_2_RUNL",
+        "T_RUN_2_RUNL","T_MAGRUN_2_MAGRUNL","T_RUNL_2_RUN","T_MAGRUNL_2_MAGRUN"
+    };
+    const bool active=body==BS_JUMP||body==BS_FALL||LandingActive(model);
+    const ULONGLONG now=GetTickCount64();
+    if (!jumpTraceStart) {
+        if (!active) return;
+        jumpTraceStart=now; jumpTraceModel=model;
+        TraceAppend("JUMPTRACE START\n");
+    }
+    if (active) jumpTraceLastActive=now;
+    if (jumpTraceFrames>=500 || (!active && now-jumpTraceLastActive>450)) {
+        TraceAppend("JUMPTRACE END\n"); FlushJumpTrace(); return;
+    }
+    const auto pos=player->GetPositionWorld();
+    TraceAppend("JT %llu body=%d floor=%.2f feet=%.2f pos=%.2f,%.2f,%.2f vel=%.2f,%.2f,%.2f root=%.2f,%.2f,%.2f delta=%.2f,%.2f,%.2f fly=%d smooth=%d",
+        static_cast<unsigned long long>(now-jumpTraceStart),body,ai->aboveFloor,ai->feetY,
+        pos[0],pos[1],pos[2],ai->velocity[0],ai->velocity[1],ai->velocity[2],
+        model->rootPosLocal[0],model->rootPosLocal[1],model->rootPosLocal[2],
+        model->vobTrans[0],model->vobTrans[1],model->vobTrans[2],
+        static_cast<int>(model->isFlying),model->m_bSmoothRootNode);
+    for (const char* name:names) {
+        const int id=model->GetAniIDFromAniName(zSTRING(name));
+        if (id<0) continue;
+        auto* ani=model->GetAniFromAniID(id);
+        if (!ani || !Eq(ani->aniName,name)) continue;
+        const auto* a=model->GetActiveAni(ani);
+        if (!a || a->protoAni!=ani) continue;
+        TraceAppend(" %s:%.2f/%d,w%.2f,f%d,t%d",name,a->actFrame,ani->numFrames,a->transWeight,a->isFadingOut,static_cast<int>(ani->aniType));
+    }
+    for (int j:{1,6,11,18,28,32}) {
+        auto* node=model->nodeList[j];
+        if (!node) continue;
+        const auto v=model->GetNodePositionWorld(node);
+        TraceAppend(" n%d=%.2f,%.2f,%.2f",j,v[0]-pos[0],v[1]-pos[1],v[2]-pos[2]);
+    }
+    TraceAppend("\n"); ++jumpTraceFrames;
+}
+
 void Tick() {
     if (shuttingDown || changingWorld || !ogame || !player || !player->GetHomeWorld()) return;
     if (knownHero!=player || knownWorld!=player->GetHomeWorld()) {
@@ -524,6 +594,7 @@ void Tick() {
         RemoveWade(); Remove();
     }
     TraceLanding();
+    TraceJumpFrames();
     const bool down=(GetAsyncKeyState('Y') & 0x8000)!=0 || (zinput && zinput->KeyPressed(KEY_Y));
     state.release(down);
     if (!Context()) return; // do not churn overlays because of focus, pause, dialogue or an inventory
