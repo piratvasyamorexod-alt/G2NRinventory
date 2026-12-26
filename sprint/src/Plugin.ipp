@@ -527,6 +527,9 @@ void TraceLanding() {
 zCModel* flatBlendModel=nullptr;
 ULONGLONG flatBlendUntil=0;
 unsigned flatBlendCount=0;
+zCModel* flatPreviousModel=nullptr;
+zVEC3 flatPreviousPos;
+ULONGLONG flatPreviousAt=0;
 bool TakeoffName(const zSTRING& n) {
     return Eq(n,"T_RUNL_2_JUMP")||Eq(n,"T_RUNR_2_JUMP")||
            Eq(n,"T_MAGRUNL_2_JUMP")||Eq(n,"T_MAGRUNR_2_JUMP");
@@ -561,7 +564,6 @@ void __fastcall BlendPelvis(zCModelNodeInst*,void*,zCModel*);
 auto PelvisBlendHook=Union::CreateHook(SIGNATURE_OF(&zCModelNodeInst::CalcBlending),
     &BlendPelvis,Union::HookType::Hook_Detours);
 void __fastcall BlendPelvis(zCModelNodeInst* node,void* edx,zCModel* model) {
-    // Let the engine calculate and prune its own channels and blend rotation first.
     PelvisBlendHook(node,edx,model);
     if (!node||!model||!state.enabled||state.saving||changingWorld||shuttingDown||
         !player||model!=player->GetModel()||model->nodeList.GetNumInList()!=34||
@@ -570,57 +572,66 @@ void __fastcall BlendPelvis(zCModelNodeInst* node,void* edx,zCModel* model) {
     auto* ai=player->GetAnictrl();
     if (!ai||ai->waterLevel!=0||(player->GetBodyState()&BS_MOD_ACTIVE)) return;
     const int count=node->numNodeAnis;
-    if (count<2||count>6) return;
-    bool takeoff=false,hold=false,landing=false;
+    if (count<1||count>6) return;
+    const ULONGLONG now=GetTickCount64();
+    const auto native=node->trafo.GetTranslation();
+    const bool previousValid=flatPreviousModel==model&&now-flatPreviousAt<150;
+    const auto previous=previousValid?flatPreviousPos:native;
+    // Keep a previous displayed local position even in the final single
+    // take-off channel, so the very first blend starts at the real pose.
+    flatPreviousModel=model; flatPreviousPos=native; flatPreviousAt=now;
+    bool takeoff=false,hold=false,landing=false,lateTakeoff=false;
     for (int i=0;i<count;++i) {
         const auto* active=node->nodeAniList[i].modelAni;
         if (!active||!active->protoAni) return;
-        const auto& n=active->protoAni->aniName;
-        if (TakeoffName(n)) takeoff=true;
-        else if (Eq(n,"S_JUMP")) hold=true;
-        else if (OrdinaryLandingName(n)) landing=true;
-        else return; // no changes to any other graph, including running and V6.
+        const auto* ani=active->protoAni;
+        const auto& n=ani->aniName;
+        if (TakeoffName(n)&&ani->numFrames==21&&std::fabs(ani->fpsRate-25.f)<0.01f) {
+            takeoff=true; lateTakeoff=lateTakeoff||active->actFrame>=18.f;
+        } else if (Eq(n,"S_JUMP")&&ani->numFrames==1) hold=true;
+        else if (OrdinaryLandingName(n)&&ani->numFrames==41&&std::fabs(ani->fpsRate-50.f)<0.01f) landing=true;
+        else {flatBlendModel=nullptr; flatBlendUntil=0; return;}
     }
-    const ULONGLONG now=GetTickCount64();
-    // A flat jump reaches the ground during the take-off -> hold blend.
-    // On a slope in the supplied trace the hold begins 50–95 cm above ground.
-    if (takeoff&&(hold||landing)&&ai->aboveFloor>=-15.f&&ai->aboveFloor<=12.f) {
+    // Both feet approach the floor during the last few frames only on a
+    // flat running jump. In the slope captures the hold begins high above ground.
+    if (takeoff&&(lateTakeoff||hold||landing)&&ai->aboveFloor>=-15.f&&ai->aboveFloor<=12.f) {
         flatBlendModel=model; flatBlendUntil=now+1200;
     }
-    if (flatBlendModel!=model||now>flatBlendUntil||!(hold||landing)) return;
-    const zVEC3 native=node->trafo.GetTranslation();
-    zVEC3 total(0.f), totalScaled(0.f);
-    float sum=0.f, nearest=1e9f, nearestScaled=1e9f;
+    if (flatBlendModel!=model||now>flatBlendUntil||!(lateTakeoff||hold||landing)) return;
+    zVEC3 total(0.f);
+    float sum=0.f;
     for (int i=0;i<count;++i) {
         const auto& entry=node->nodeAniList[i];
         if (!std::isfinite(entry.weight)||entry.weight<0.f||entry.weight>1.01f) return;
         zVEC3 v;
-        if (!PelvisSample(entry.modelAni,v,model->lerpSamples!=0)) return;
-        zVEC3 scaled;
-        float e=0.f, es=0.f;
-        for (int k=0;k<3;++k) {
-            scaled[k]=v[k]*model->modelScale[k];
-            const float d=v[k]-native[k], ds=scaled[k]-native[k];
-            e+=d*d; es+=ds*ds;
-            total[k]+=v[k]*entry.weight;
-            totalScaled[k]+=scaled[k]*entry.weight;
-        }
-        nearest=std::fmin(nearest,e); nearestScaled=std::fmin(nearestScaled,es);
+        // Interpolate position samples even when ZenGin selects a discrete
+        // master translation. The timer, frame counts and rotations are unchanged.
+        if (!PelvisSample(entry.modelAni,v,true)) return;
+        for (int k=0;k<3;++k) total[k]+=v[k]*entry.weight;
         sum+=entry.weight;
     }
-    // Confirm the sampled coordinate space matches native's master sample.
-    // Do not touch a node if a different mod has altered its transform.
-    if (!std::isfinite(sum)||sum<0.001f||
-        std::fmin(nearest,nearestScaled)>9.f) return;
+    if (!std::isfinite(sum)||sum<0.001f) return;
     zVEC3 blended;
-    const bool scaled=nearestScaled+0.001f<nearest;
-    float correction2=0.f;
+    float correction2=0.f, step2=0.f;
     for (int k=0;k<3;++k) {
-        blended[k]=(scaled?totalScaled[k]:total[k])/sum;
-        const float d=blended[k]-native[k];correction2+=d*d;
+        blended[k]=total[k]/sum;
+        const float d=blended[k]-native[k], step=blended[k]-previous[k];
+        correction2+=d*d; step2+=step*step;
     }
-    if (!std::isfinite(correction2)||correction2>35.f*35.f) return;
+    // The old per-frame nearest-sample check rejected legitimate master
+    // changes mid-fade (visible as missing pb samples in the trace).
+    // Only operate on the verified 21/1/41-frame graph above, bound the
+    // maximum correction, and rate-limit against the preceding rendered pose.
+    if (!std::isfinite(correction2)||!std::isfinite(step2)||correction2>35.f*35.f) return;
+    const float dt=ztimer&&std::isfinite(ztimer->frameTimeFloatSecs)?
+        std::fmin(0.05f,std::fmax(0.002f,ztimer->frameTimeFloatSecs)):0.01f;
+    const float maxStep=std::fmin(6.f,240.f*dt);
+    if (previousValid&&step2>maxStep*maxStep) {
+        const float f=maxStep/std::sqrt(step2);
+        for (int k=0;k<3;++k) blended[k]=previous[k]+(blended[k]-previous[k])*f;
+    }
     node->trafo.SetTranslation(blended);
+    flatPreviousPos=blended;
     ++flatBlendCount;
 }
 
