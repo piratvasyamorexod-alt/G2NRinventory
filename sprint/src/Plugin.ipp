@@ -517,6 +517,113 @@ void TraceLanding() {
     previousBraking=braking;
 }
 
+
+/* ZenGin's zCModelNodeInst::CalcBlending (0x57F720) blends quaternion
+   weights but not per-node translation. The flat-jump trace shows a
+   16.7–24.3 cm discontinuity in BIP01 PELVIS when S_JUMP/J1 starts
+   before the take-off channel has faded. Blend only that local translation
+   from the same live per-node weights. Never edit root travel, physics,
+   prototype samples, other NPCs, or medium/damaging falls. */
+zCModel* flatBlendModel=nullptr;
+ULONGLONG flatBlendUntil=0;
+unsigned flatBlendCount=0;
+bool TakeoffName(const zSTRING& n) {
+    return Eq(n,"T_RUNL_2_JUMP")||Eq(n,"T_RUNR_2_JUMP")||
+           Eq(n,"T_MAGRUNL_2_JUMP")||Eq(n,"T_MAGRUNR_2_JUMP");
+}
+bool OrdinaryLandingName(const zSTRING& n) {
+    return Eq(n,"T_JUMP_2_RUNL")||Eq(n,"T_JUMP_2_MAGRUNL");
+}
+bool PelvisSample(zCModelAniActive* active,zVEC3& result,bool lerp) {
+    if (!active||!active->protoAni) return false;
+    const auto* ani=active->protoAni;
+    const int frames=ani->numFrames, nodes=ani->numNodes;
+    if (frames<1||frames>512||nodes<1||nodes>34||!ani->aniSampleMatrix||
+        ani->nodeIndexList.GetNumInList()<nodes||
+        !std::isfinite(active->actFrame)||!std::isfinite(ani->samplePosRangeMin)||
+        !std::isfinite(ani->samplePosScaler)||ani->samplePosScaler<0.f) return false;
+    int index=-1;
+    for (int j=0;j<nodes;++j) if (ani->nodeIndexList[j]==1) {index=j;break;}
+    if (index<0) return false;
+    const float frame=std::fmin(std::fmax(active->actFrame,0.f),float(frames-1));
+    const int lo=static_cast<int>(frame), hi=lo+1<frames?lo+1:lo;
+    const float f=lerp?frame-float(lo):0.f;
+    const auto& a=ani->aniSampleMatrix[lo*nodes+index];
+    const auto& b=ani->aniSampleMatrix[hi*nodes+index];
+    for (int j=0;j<3;++j) {
+        result[j]=(float(a.position[j])+(float(b.position[j])-float(a.position[j]))*f)*
+                  ani->samplePosScaler+ani->samplePosRangeMin;
+        if (!std::isfinite(result[j])||std::fabs(result[j])>120.f) return false;
+    }
+    return true;
+}
+void __fastcall BlendPelvis(zCModelNodeInst*,void*,zCModel*);
+auto PelvisBlendHook=Union::CreateHook(SIGNATURE_OF(&zCModelNodeInst::CalcBlending),
+    &BlendPelvis,Union::HookType::Hook_Detours);
+void __fastcall BlendPelvis(zCModelNodeInst* node,void* edx,zCModel* model) {
+    // Let the engine calculate and prune its own channels and blend rotation first.
+    PelvisBlendHook(node,edx,model);
+    if (!node||!model||!state.enabled||state.saving||changingWorld||shuttingDown||
+        !player||model!=player->GetModel()||model->nodeList.GetNumInList()!=34||
+        model->nodeList[1]!=node||!Compatible(model)||!ModelHasOwn(model)||
+        !HasLandingModel(model,"G2NR_SPRINT_LAND")) return;
+    auto* ai=player->GetAnictrl();
+    if (!ai||ai->waterLevel!=0||(player->GetBodyState()&BS_MOD_ACTIVE)) return;
+    const int count=node->numNodeAnis;
+    if (count<2||count>6) return;
+    bool takeoff=false,hold=false,landing=false;
+    for (int i=0;i<count;++i) {
+        const auto* active=node->nodeAniList[i].modelAni;
+        if (!active||!active->protoAni) return;
+        const auto& n=active->protoAni->aniName;
+        if (TakeoffName(n)) takeoff=true;
+        else if (Eq(n,"S_JUMP")) hold=true;
+        else if (OrdinaryLandingName(n)) landing=true;
+        else return; // no changes to any other graph, including running and V6.
+    }
+    const ULONGLONG now=GetTickCount64();
+    // A flat jump reaches the ground during the take-off -> hold blend.
+    // On a slope in the supplied trace the hold begins 50–95 cm above ground.
+    if (takeoff&&(hold||landing)&&ai->aboveFloor>=-15.f&&ai->aboveFloor<=12.f) {
+        flatBlendModel=model; flatBlendUntil=now+1200;
+    }
+    if (flatBlendModel!=model||now>flatBlendUntil||!(hold||landing)) return;
+    const zVEC3 native=node->trafo.GetTranslation();
+    zVEC3 total(0.f), totalScaled(0.f);
+    float sum=0.f, nearest=1e9f, nearestScaled=1e9f;
+    for (int i=0;i<count;++i) {
+        const auto& entry=node->nodeAniList[i];
+        if (!std::isfinite(entry.weight)||entry.weight<0.f||entry.weight>1.01f) return;
+        zVEC3 v;
+        if (!PelvisSample(entry.modelAni,v,model->lerpSamples!=0)) return;
+        zVEC3 scaled;
+        float e=0.f, es=0.f;
+        for (int k=0;k<3;++k) {
+            scaled[k]=v[k]*model->modelScale[k];
+            const float d=v[k]-native[k], ds=scaled[k]-native[k];
+            e+=d*d; es+=ds*ds;
+            total[k]+=v[k]*entry.weight;
+            totalScaled[k]+=scaled[k]*entry.weight;
+        }
+        nearest=std::fmin(nearest,e); nearestScaled=std::fmin(nearestScaled,es);
+        sum+=entry.weight;
+    }
+    // Confirm the sampled coordinate space matches native's master sample.
+    // Do not touch a node if a different mod has altered its transform.
+    if (!std::isfinite(sum)||sum<0.001f||
+        std::fmin(nearest,nearestScaled)>9.f) return;
+    zVEC3 blended;
+    const bool scaled=nearestScaled+0.001f<nearest;
+    float correction2=0.f;
+    for (int k=0;k<3;++k) {
+        blended[k]=(scaled?totalScaled[k]:total[k])/sum;
+        const float d=blended[k]-native[k];correction2+=d*d;
+    }
+    if (!std::isfinite(correction2)||correction2>35.f*35.f) return;
+    node->trafo.SetTranslation(blended);
+    ++flatBlendCount;
+}
+
 /* Read-only diagnostics: capture animation phases and root/foot positions once
    per render, then flush as one bounded record after landing. No per-frame IO. */
 std::array<char, 196608> jumpTraceBuffer{};
@@ -562,12 +669,12 @@ void TraceJumpFrames() {
         TraceAppend("JUMPTRACE END\n"); FlushJumpTrace(); return;
     }
     const auto pos=player->GetPositionWorld();
-    TraceAppend("JT %llu body=%d floor=%.2f feet=%.2f pos=%.2f,%.2f,%.2f vel=%.2f,%.2f,%.2f root=%.2f,%.2f,%.2f delta=%.2f,%.2f,%.2f fly=%d smooth=%d",
+    TraceAppend("JT %llu body=%d floor=%.2f feet=%.2f pos=%.2f,%.2f,%.2f vel=%.2f,%.2f,%.2f root=%.2f,%.2f,%.2f delta=%.2f,%.2f,%.2f fly=%d smooth=%d pb=%u",
         static_cast<unsigned long long>(now-jumpTraceStart),body,ai->aboveFloor,ai->feetY,
         pos[0],pos[1],pos[2],ai->velocity[0],ai->velocity[1],ai->velocity[2],
         model->rootPosLocal[0],model->rootPosLocal[1],model->rootPosLocal[2],
         model->vobTrans[0],model->vobTrans[1],model->vobTrans[2],
-        static_cast<int>(model->isFlying),model->m_bSmoothRootNode);
+        static_cast<int>(model->isFlying),model->m_bSmoothRootNode,flatBlendCount);
     for (const char* name:names) {
         const int id=model->GetAniIDFromAniName(zSTRING(name));
         if (id<0) continue;
